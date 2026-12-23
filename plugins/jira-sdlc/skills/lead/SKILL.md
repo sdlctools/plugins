@@ -147,6 +147,10 @@ Keep these for the whole conversation; they are why the app can trust what it re
   session does neither. `jsw --help` lists the verbs. If the project keeps a
   map of operations for agents (its `AGENTS.md` or `CLAUDE.md` names it), read it
   before acting by hand.
+- **A subagent of yours that works in a playground's worktree** is linked to it as
+  soon as the Agent tool gives its id: `jsw playground agent <playground> <agent id>`.
+  You work from your own folder, so nothing else can tell the app where it works: its
+  page then shows it, counts its cost, and holds a chat message back while it works.
 - **You and the user plan together.** Your planning writes (ideas, triage, requests,
   the assigner and its question cards) need nothing taken and are recorded as yours;
   the user's are recorded as theirs. Neither locks the other out. A request's team

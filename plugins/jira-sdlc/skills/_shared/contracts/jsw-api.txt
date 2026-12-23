@@ -1,7 +1,7 @@
 # contract: jsw-api
 # kind: script
 # source: skills/_shared/scripts/posix/jsw.sh
-# parser: core/version.py (API_VERSION), core/events.py (EVENTS_VERSION), core/agent_views.py (AgentRunsView), core/setup_runs.py (queue_run's run.queued), core/landing.py (agent_landings, landing_payload, queue_landing's landing.queued), core/views.py (LandingDetailView, IssueMergeView), core/playground_chat.py (read, turn_payload; core/views.py's PlaygroundChatView), core/backlog_views.py (ProjectBacklogActions; core/backlog.py's edit, merge, reject, reopen, done_by_issue, item_payload), core/setup_views.py (run_relink; core/setup_runs.py's relink, detail)
+# parser: core/version.py (API_VERSION), core/events.py (EVENTS_VERSION), core/agent_views.py (AgentRunsView), core/setup_runs.py (queue_run's run.queued), core/landing.py (agent_landings, landing_payload, queue_landing's landing.queued), core/views.py (LandingDetailView, IssueMergeView), core/playground_chat.py (read, turn_payload; core/views.py's PlaygroundChatView), core/playground_agents.py (link; core/views.py's PlaygroundAgentsView), core/backlog_views.py (ProjectBacklogActions; core/backlog.py's edit, merge, reject, reopen, done_by_issue, item_payload), core/setup_views.py (run_relink; core/setup_runs.py's relink, detail)
 # checked-by: scripts/check-contracts.sh
 # what: the other way round (JSW-43): jsw.sh is a session's command over the app's API, and the app serves it. Every
 # call first reads `GET status/version/`, `{api, events}`, and stops (exit 7) unless both are the ones jsw.sh speaks
@@ -21,9 +21,14 @@
 # unused entry of that command and key, asked by its own job alone, and answers 404 for no such entry.
 # `playground` (JSW-124) is what `playground say` and `playground chat` call and read: a message posted as the next turn of
 # a playground's session (the run scope; 409 while a turn is under way, with why), `fresh: true` (`--fresh`, backlog 688)
-# to start a new session instead of resuming the last, answered with the turn (a run: its id is `wait`'s RUN), and the
+# to start a new session instead of resuming the last, `anyway: true` (`--anyway`) to go on beside a linked subagent at
+# work there (409 without it), answered with the turn (a run: its id is `wait`'s RUN), and the
 # chat read back, each turn's message and reply, the refusal ("" when a message can be sent) and `resume` (the session
 # the next message resumes, null when it starts one).
+# `playground-agent` is `playground agent`: a lead's subagent linked to the playground it works in, by the id the Agent
+# tool gave (the run scope): from the calling lead's own conversation, or from the one `session` names; answered 201, or
+# 200 with `linked` false when it already was, with the subagent as its transcript says (`model` and `cost_usd` "" and
+# null when unknown); 409 with why not.
 # `playground list` reads `GET active/`'s `playgrounds` (JSW-122).
 # `backlog` (JSW-127) is the lead's writes on an item: `backlog edit` (a PATCH: `refs` sent only by --no-refs, empty,
 # `add_refs` by --ref, added after it), `merge`, `reject`, `reopen` and `done` (done by an issue: planned with its key),
@@ -55,12 +60,18 @@ exit=0
 
 === playground
 POST /api/v1/playgrounds/<id>/chat/
-sends .message .fresh
+sends .message .fresh .anyway
 reads .id .status
 GET /api/v1/playgrounds/<id>/chat/
 reads .turns[].id .turns[].status .turns[].message .turns[].reply .refusal .live .resume
 GET /api/v1/active/
 reads .playgrounds[].id .playgrounds[].name .playgrounds[].project.slug
+exit=0
+
+=== playground-agent
+POST /api/v1/playgrounds/<id>/agents/
+sends .agent .session
+reads .linked .playground .agent.id .agent.session .agent.description .agent.state .agent.model .agent.cost_usd
 exit=0
 
 === backlog

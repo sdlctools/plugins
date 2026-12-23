@@ -222,6 +222,15 @@ class H(BaseHTTPRequestHandler):
                 return self.send(409, {"error": "turn 61 is running: wait for its reply, or stop it"})
             return self.send(201, {**turn, "id": 61, "status": "queued", "message": body["message"], "reply": "",
                                    "finished": None, "cost_usd": None})
+        if p == "/api/v1/playgrounds/40/agents/" and m == "POST":  # a lead's subagent, linked to where it works
+            if token != "tok-lead":
+                return self.send(403, {"error": "manager-1 has no run scope"})
+            if body["agent"] == "a-other" and "session" not in body:
+                return self.send(409, {"error": "no subagent a-other in lead-1's conversation: name its session if another lead started it"})
+            again = body["agent"] == "a-again"
+            return self.send(200 if again else 201, {"linked": not again, "playground": 40, "agent": {
+                "id": body["agent"], "session": body.get("session", "conv-A"), "description": "Sketch the page", "state": "working",
+                "model": "claude-opus-5-6", "cost_usd": None, "effort": "high", "doing": {"tool": "Edit", "what": "a.ts"}}})
         if re.fullmatch(r"/api/v1/playgrounds/\d+/chat/", p):
             return self.send(404, {"error": "instance 9 isn't a playground, and has no chat"})
         if p == "/api/v1/issues/JSW-1/work/":
@@ -1215,6 +1224,23 @@ has "the app says which scope" "no run scope" "$(cat "$ERR")"
 run playground say 40 --text "   "; rc "an empty message -> 2" 2 $?
 run playground say 40; rc "no message -> 2" 2 $?
 run playground say 40 --text a --note-file "$TMP/msg"; rc "both a text and a file -> 2" 2 $?
+JSW_TOKEN=tok-lead CLAUDE_CODE_SESSION_ID=conv-A J playground say 40 --text "Now." --anyway >"$OUT" 2>"$ERR"
+eq "--anyway: beside a subagent at work" '{"message":"Now.","anyway":true}' "$(last -c .body)"
+# A lead's subagent linked to the playground it works in.
+JSW_TOKEN=tok-lead CLAUDE_CODE_SESSION_ID=conv-A J playground agent 40 a473ad4c5632a2660 >"$OUT" 2>"$ERR"; rc "playground agent -> 0" 0 $?
+eq "it posts the id alone: the session is the caller's" '["POST","/api/v1/playgrounds/40/agents/",{"agent":"a473ad4c5632a2660"}]' "$(last -c '[.method, .path, .body]')"
+eq "from this conversation" '"conv-A"' "$(last -c .conversation)"
+eq "and prints what it linked" '{"linked":true,"playground":40,"agent":{"id":"a473ad4c5632a2660","session":"conv-A","description":"Sketch the page","state":"working","model":"claude-opus-5-6","cost_usd":null}}' "$(jq -c . "$OUT")"
+JSW_TOKEN=tok-lead CLAUDE_CODE_SESSION_ID=conv-A J playground agent 40 a-again >"$OUT" 2>"$ERR"; rc "linked already -> 0" 0 $?
+eq "and says it was" 'false' "$(jq -c .linked "$OUT")"
+JSW_TOKEN=tok-lead CLAUDE_CODE_SESSION_ID=conv-A J playground agent 40 a-other >"$OUT" 2>"$ERR"; rc "another session's -> 5" 5 $?
+has "with the app's reason" "name its session" "$(cat "$ERR")"
+JSW_TOKEN=tok-lead CLAUDE_CODE_SESSION_ID=conv-A J playground agent 40 a-other --session conv-old >"$OUT" 2>"$ERR"; rc "its session named -> 0" 0 $?
+eq "it is sent" '{"agent":"a-other","session":"conv-old"}' "$(last -c .body)"
+run playground agent 40; rc "no agent id -> 2" 2 $?
+run playground agent 40 ../x; rc "an agent id that isn't one -> 2" 2 $?
+run playground agent x a1; rc "a playground that isn't one -> 2" 2 $?
+run playground agent 40 a1 --session; rc "--session with none -> 2" 2 $?
 run playground nope; rc "an unknown playground verb -> 2" 2 $?
 
 echo "== $PASS passed, $FAIL failed =="

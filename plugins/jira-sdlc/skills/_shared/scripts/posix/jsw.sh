@@ -10,7 +10,8 @@
 # app's events, gathers a recap of any window (JSW-56), and carries the lead's handover
 # brief (JSW-59: read alone with `lead brief`) and standing instructions, drives a project's jobs (JSW-62, JSW-63:
 # a kind or a prompt, a manager and its agents as app runs), keeps its epics (JSW-76: links and done and left), and talks
-# to a playground's live session (JSW-124: its chat, a turn per message). It never reads the database, a run's stream file
+# to a playground's live session (JSW-124: its chat, a turn per message), and links a lead's subagents to the playground
+# they work in. It never reads the database, a run's stream file
 # or Dagster: only the app's REST API, the one the web UI uses.
 #
 # The app:   JSW_URL (default http://127.0.0.1:8590), or --url U before the command (refused for another host while
@@ -162,12 +163,21 @@ usage: jsw.sh [--url URL] <command>
                                         window}, null when it starts one), and why no message can
                                         be sent now (refusal, "" when one can); --full: each turn as
                                         run show has it. Kept, read only, after Convert to issue
-  playground say ID (--note-file F | --text T) [--fresh]
+  playground say ID (--note-file F | --text T) [--fresh] [--anyway]
                                         send it a message: the next turn of its session, queued in
                                         its worktree (the run scope; refused to a session with a
                                         lane); --fresh starts a new session instead of resuming
-                                        the last one. Prints the turn: its id is wait's RUN, and
+                                        the last one; refused while a linked subagent works there,
+                                        unless --anyway. Prints the turn: its id is wait's RUN, and
                                         the reply is the chat's once it has ended
+  playground agent ID AGENT [--session SID]
+                                        link a subagent this lead started (AGENT: the id the Agent
+                                        tool answered with) to the playground it works in, as soon as
+                                        it starts: its page shows and counts it, and a message, a
+                                        Convert and a Discard wait for it. --session: the lead
+                                        conversation that started it, when it isn't this one (while
+                                        its transcript exists). Prints {linked, playground, agent};
+                                        linked is false when it already was
 
 job (a skill or a prompt, a manager and its agents, all app runs; JOB defaults to JSW_JOB, which
 a job's manager run has, with its token):
@@ -1518,6 +1528,7 @@ cmd_entry() {
 # A playground (JSW-122) is a worktree with no issue; its chat is one Claude session in it, a turn per message, each a
 # run of the app's (kind playground): `say` queues the next one, `wait RUN --until end` follows it, `chat` reads the
 # reply. ID is the playground's instance id (`list`, or the playground page's URL).
+# A lead's subagent works from the lead's own folder, so only the lead can say where: `agent` links it by its id.
 _CHAT_TURN_JQ='{id, status, outcome, message, reply, error, waiting, requested_by, created, finished, cost_usd}'
 
 cmd_playground() {
@@ -1539,13 +1550,14 @@ cmd_playground() {
       jq "{playground, session_id, resume, live, refusal, count, turns: [.turns[] | $_CHAT_TURN_JQ]}" "$RESP_FILE" ;;
     say)
       [ $# -ge 1 ] || usage
-      local id="$1" text="" file="" given="" fresh=""; shift
+      local id="$1" text="" file="" given="" fresh="" anyway=""; shift
       _int ID "$id"
       while [ $# -gt 0 ]; do
         case "$1" in
           --note-file) [ -z "$given" ] || usage; file="${2-}"; given=1; [ $# -ge 2 ] || usage; shift 2 ;;
           --text)      [ -z "$given" ] || usage; text="${2-}"; given=1; [ $# -ge 2 ] || usage; shift 2 ;;
           --fresh)     fresh=1; shift ;;
+          --anyway)    anyway=1; shift ;;
           *) usage ;;
         esac
       done
@@ -1555,8 +1567,19 @@ cmd_playground() {
       local body; body=$(jq -nc --arg m "$text" '{message: $m}')
       # --fresh (backlog 688): the turn resumes nothing, so claude starts a new session; the next ones resume it.
       [ -z "$fresh" ] || body=$(printf '%s' "$body" | jq -c '. + {fresh: true}')
+      # --anyway: beside a linked subagent at work there, which a message waits for otherwise.
+      [ -z "$anyway" ] || body=$(printf '%s' "$body" | jq -c '. + {anyway: true}')
       _call POST "/api/v1/playgrounds/$id/chat/" "$body"
       jq "$_CHAT_TURN_JQ" "$RESP_FILE" ;;
+    agent)
+      [ $# -ge 2 ] || usage
+      local id="$1" agent="$2" session=""; shift 2
+      _int ID "$id"
+      while [ $# -gt 0 ]; do case "$1" in --session) session="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;; *) usage ;; esac; done
+      printf '%s' "$agent" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9_-]*' || die "$EX_USAGE" "AGENT is a subagent's id, as the Agent tool gave it (got '$agent')"
+      _call POST "/api/v1/playgrounds/$id/agents/" \
+        "$(jq -nc --arg a "$agent" --arg s "$session" '{agent: $a} + (if $s == "" then {} else {session: $s} end)')"
+      jq '{linked, playground, agent: (.agent | {id, session, description, state, model, cost_usd})}' "$RESP_FILE" ;;
     *) usage ;;
   esac
 }

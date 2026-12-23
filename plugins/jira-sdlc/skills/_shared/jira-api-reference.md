@@ -924,10 +924,13 @@ jsw [--url URL] <command>
                                              resume (the session the next message resumes: {session_id, turns,
                                              context, window}; null when it starts one), live, refusal ("" when a
                                              message can be sent now)
-  playground say ID (--note-file F | --text T) [--fresh]
-                                             POST playgrounds/ID/chat/ {message, fresh?} (run; a session with a lane
-                                             is refused): the next turn, queued in its worktree, resuming the session,
-                                             or with --fresh starting a new one; 409 while one is under way
+  playground say ID (--note-file F | --text T) [--fresh] [--anyway]
+                                             POST playgrounds/ID/chat/ {message, fresh?, anyway?} (run; a session with a
+                                             lane is refused): the next turn, queued in its worktree, resuming the
+                                             session, or with --fresh starting a new one; 409 while one is under way, or
+                                             while a linked subagent works there (--anyway goes on beside it)
+  playground agent ID AGENT [--session SID]  POST playgrounds/ID/agents/ {agent, session?} (run): a lead's subagent
+                                             linked to the playground it works in: {linked, playground, agent}
 ```
 
 - **`playground`** (JSW-124): a playground (JSW-122) is a worktree with no issue, and its chat one Claude session in
@@ -938,6 +941,12 @@ jsw [--url URL] <command>
   Discard waits for it), commits every change on `playground/<name>` and never pushes; its asks and permissions are
   cards like any run's (`ask answer`). `say` prints the turn: `wait <its id> --until end`, then `chat` reads its
   reply. After Convert to issue (JSW-123) the chat is kept, read only, on the issue view, and `say` is refused.
+  **A lead's own subagents**: a lead that has a subagent (the Agent tool) work in a playground's worktree runs
+  `playground agent <playground> <agent id>` as soon as the tool answers with the id: the lead works from its own
+  folder, so the app can't tell where its subagents work. The playground's Subagents tab then shows it (under the
+  message that led to it, with its cost, added to the playground's), and while it works a message, a Convert to issue
+  and a Discard wait for it. Only the calling lead's own, unless `--session` names the lead conversation that started it
+  (an older one, while its transcript exists). A chat's subagents need no link: they are found by themselves.
 
 - **`epic`** (JSW-76): the epic is Jira's Epic; its issues and stories are its children in Jira (an
   issue is filed under it with `jira.sh issue edit --parent`, or by the assigner when the request names
