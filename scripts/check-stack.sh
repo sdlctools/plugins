@@ -7,6 +7,8 @@
 #      refused, recording nothing; status names none, stop and teardown have nothing to do.
 #   2. start --instance auto ends on {"instance": N, "urls": …}, which answers; status's first line names N; teardown
 #      refuses while it runs, then frees N (its logs stay), and the next checkout takes it.
+#      Another existing checkout's N is neither torn down nor stopped (item 978), from a worktree or the main checkout; an
+#      orphan's is stopped from anywhere. Without --instance, a worktree is refused (exit 2), naming --instance auto.
 #   3. Concurrent auto bootstraps: many checkouts get distinct Ns; one checkout's many runs end on one N, every time.
 #   4. A full range refuses (exit 2), recording nothing. A checkout holding two Ns refuses auto.
 #   5. A bad resources.conf: a misaligned range names the nearest aligned block; overlapping ranges refuse.
@@ -45,6 +47,7 @@
 #      submodule passes.
 #  11. stack.d/stack.conf (stack contract 4): the stack-conf cases through _stack.sh's and main.sh's reader, the block
 #      byte-identical in _stack.sh, the example's main.sh and release.sh.
+#  12. Which processes and owner files are a stack's own: scripts/check-stack-processes.sh (item 978).
 #
 # Review run 706's: 1 (a build's only change a member pointer, section 8), 2 (item 468: other deleted worktrees kept
 # by the trial, section 10). Review run 704's findings each have a case: 1 (a squash-delivered or moved base, section 8), 2 (a vendored
@@ -160,6 +163,28 @@ st "$B" teardown --instance 17 2>/dev/null; rc=$?
 is "teardown --instance N from its own checkout frees it too" "$rc:$(owners "$B")" 0:
 st "$C" teardown --instance 4 2>/dev/null; rc=$?
 is "another existing checkout's N: refused (exit 2), kept" "$rc:$(owners "$J")" 2:4
+# item 978: stop, too, is refused for another existing checkout's N, and stops an orphan's
+line=$(st "$J" start --instance auto 2>/dev/null | tail -1); url=$(jq -r '.urls["web app"]' <<<"$line")
+answers() { curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$url"; }
+st "$C" stop --instance 4 2>"$LAB/err"; rc=$?
+is "stop of another existing checkout's N, from a worktree: refused (exit 2), it runs on" "$rc:$(answers)" 2:200
+has "  …naming that checkout" "instance 4 is $J's (its owner file): run ./stack stop there" "$LAB/err"
+st "$M" stop --instance 4 2>/dev/null; rc=$?
+is "  …from the main checkout: refused the same" "$rc:$(answers)" 2:200
+st "$J" stop --instance 4 2>/dev/null; rc=$?
+is "  …from its own: stopped" "$rc:$(answers)" 0:000
+st "$J" start --instance auto >/dev/null 2>&1; mv "$J" "$J.gone"
+st "$C" stop --instance 4 2>/dev/null; rc=$?
+is "an orphan's N (its checkout gone): stopped from another worktree" "$rc:$(answers)" 0:000
+mv "$J.gone" "$J"
+# …and a verb without --instance is the main checkout's
+for v in status stop bootstrap; do
+  st "$C" $v >"$LAB/out" 2>"$LAB/err"; rc=$?
+  is "$v without --instance in a worktree: refused (exit 2), naming --instance auto" \
+    "$rc:$(cat "$LAB/out"):$(grep -c "./stack $v --instance auto is this one's" "$LAB/err")" 2::1
+done
+is "  …nothing made there" "$([ -e "$C/.stack" ] && echo made)" ""
+is "status in the main checkout: its own" "$(st "$M" status 2>/dev/null | head -1)" "instance: main"
 
 echo "== 3. concurrent auto bootstraps =="
 rm -rf "$STATE"
@@ -264,8 +289,9 @@ fake_stack allraced 'echo "$OTHER" > "$h/owner"; exit 3'
 xs() { (cd "$X/main" && NODE_BIN="$BIN" STACK_WORKTREES_DIR="${XWTS:-$X/wts}" ./stack "$@" 2>"$LAB/xs.err"); }
 json_ok() { printf '%s' "$1" | jq -e . >/dev/null 2>&1 && echo valid || echo "invalid: $1"; }
 
+mkdir -p "$XS/i8"; : > "$XS/i8/owner"   # left empty by a crash: free (item 978)
 out=$(xs clone one); rc=$?; out=$(printf "%s\n" "$out" | tail -1)
-is "clone: exit 0, the lowest free N of PLAYGROUND_RANGE" "$rc:$(printf '%s' "$out" | jq -r .playground.instance)" 0:8
+is "clone: exit 0, the lowest free N of PLAYGROUND_RANGE, one left with an empty owner file" "$rc:$(printf '%s' "$out" | jq -r .playground.instance)" 0:8
 is "  …recorded for its worktree" "$(owners "$X/wts/worktree-playground-one")" 8
 is "  …a member named unlike its path, cut from its own base (its own stack.conf's BASE_BRANCH)" \
   "$(git -C "$X/wts/worktree-playground-one/lib" rev-parse HEAD)" "$TRUNK"
@@ -875,6 +901,11 @@ done
 while IFS= read -r line; do
   case $line in "ok "*) ok "${line#ok }" ;; *) no "${line#FAIL }" ;; esac
 done < <(bash "$ROOT/scripts/lib/stack-conf-cases.sh" --same "$SCRIPTS/_stack.sh" "$EX/stack.d/main.sh" "$SP/release/release.sh")
+
+echo "== 12. which processes and owner files are a stack's own (item 978) =="
+while IFS= read -r line; do
+  case $line in "  ok "*) ok "${line#  ok    }" ;; "  FAIL "*) no "${line#  FAIL  }" ;; *) printf '%s\n' "$line" ;; esac
+done < <(bash "$ROOT/scripts/check-stack-processes.sh" "$EX/stack.d/lib.sh" | sed '$d')
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

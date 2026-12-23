@@ -11,7 +11,7 @@ the human's answers. For Postgres in Docker and an instance network, see
 | `resources.conf` | the host resources: the name prefix, the four instance ranges, the port block, the main checkout's port |
 | `stack.conf` | the survey's machine-read values: `MEMBERS` (`none`: a single repo), the base and production branch, the release's bump and members |
 | `STACK.md` | the survey's document, for people: what the app is, what each copy gets, and why each value in `stack.conf` is what it is |
-| `lib.sh` | generic helpers: `step`, `read_conf`, the ranges' check, the owner record, `--instance auto`'s numbers, services by PID file, ports, HTTP waits |
+| `lib.sh` | generic helpers: `step`, `read_conf`, the ranges' check, the owner record, `--instance auto`'s numbers, services by PID file (and when each started, so a number given out again is never signalled), ports, HTTP waits |
 | `main.sh` | the main checkout's verbs, `clone`, `discard` and `update`, generic (with the members, `stack.conf`'s reader); `./stack` supplies update's hooks (the dev server: restarted only for a new `package.json` or `yarn.lock`, which `yarn install` follows; never busy; no data to migrate) |
 
 ## Services

@@ -324,7 +324,10 @@ bash scripts/check-repos.sh --sweep [<verb>…]
 # (propose's default layout, ranges 2-31 and a block of 32 x the services rounded up to a power of two; check, another
 # project's unreadable block), the example's whole trial (TRIAL PASSED), with Node and Yarn faked, and stack.d/stack.conf
 # (stack contract 4): the stack plugin's contracts/stack-conf.txt cases through _stack.sh's and main.sh's reader, the
-# stackconf_read block byte-identical in every copy (scripts/lib/stack-conf-cases.sh). Scratch HOME, ~30 s; CI's stack job runs it. Run it
+# stackconf_read block byte-identical in every copy (scripts/lib/stack-conf-cases.sh). Its last section is
+# check-stack-processes.sh (backlog item 978): which processes and owner files a stack.d/lib.sh takes for its own (a
+# number given out again, a first process killed, an older lib.sh's files), on processes it starts itself; run alone it
+# takes any lib.sh (the web app's), and --bash32 reruns it under Docker's bash:3.2. Scratch HOME, ~1 min; CI's stack job runs it. Run it
 # after touching anything under plugins/stack/.
 bash scripts/check-stack.sh
 

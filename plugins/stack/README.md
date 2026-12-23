@@ -108,6 +108,7 @@ contract: [`skills/_shared/contract.md`](skills/_shared/contract.md).
 
 The checks, from a checkout of the marketplace repo: `bash scripts/check-stack.sh` (the example's
 numbering, clone and discard, the scripts (propose's layout and block), and the example's whole
-trial, with Node faked; `stack-release.sh`'s branch checks and the short document) and `bash scripts/check-release.sh`
+trial, with Node faked; `stack-release.sh`'s branch checks and the short document; `check-stack-processes.sh`: that a
+stop reaches a stack's own processes only) and `bash scripts/check-release.sh`
 (the release logic on scratch repos, the branches read from the document under any names, release-all with a fake
 `gh`, and the repo's own copies of the templates).

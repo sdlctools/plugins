@@ -93,7 +93,7 @@ of `MEMBERS`, that has one; none, or several, is refused.
 | Verb | Does | Exit |
 | -- | -- | -- |
 | `./stack start --instance N` | prepares the checkout if needed (as `bootstrap`), starts instance N and **waits until every service answers**; the **last stdout line** is `{"instance": N, "urls": {"<label>": "<url>", …}}` | 0 up; 1 a step failed; 2 refused (a full range too); 3 N is another checkout's |
-| `./stack stop --instance N` | stops instance N's services; data and files stay | 0; 1 |
+| `./stack stop --instance N` | stops instance N's services, and nothing else (*What a stop may signal*, below); data and files stay | 0; 1; 2 N is another existing checkout's |
 | `./stack teardown --instance N` | removes everything instance N made (containers, volumes, networks, files), except its logs, and frees N (below); **refuses (exit 3) while a service still runs**, touching nothing | 0; 1; 3 |
 | `./stack status --instance N` | reports instance N: its **first stdout line** is `instance: N` (what follows N on that line is the stack's, e.g. `(owner: <path>)`), then the services | 0 only when every service answers |
 | `./stack bootstrap --instance N` | records N as this checkout's (below), then prepares the checkout (env file, dependencies) without starting anything | 0; 1; 2 refused (a full range too); 3 N is another checkout's |
@@ -110,11 +110,26 @@ never with `STACK_INSTANCE_HOME` set (a caller that sets the home names its N). 
 or release verbs**: `bootstrap` (so `start`) records an N, `teardown` frees it.
 
 Without `--instance`, the same verbs act on the main checkout (`teardown` refuses there; `status`'s
-first line is `instance: main`). Every verb is **idempotent**: `start` on a running instance leaves
+first line is `instance: main`), and run there only: from any other checkout they exit 2, touching
+nothing and naming `--instance auto`, since the main checkout's ports, names and data aren't its own. Every verb is **idempotent**: `start` on a running instance leaves
 it running, `stop` and `teardown` on a stopped or absent one succeed. A bad `--instance` (not `auto`
 or an integer in one of the stack's ranges, or `007`; an N outside them whose home still holds an
 `owner` file is not bad: a checkout keeps its N until its teardown), a bad `resources.conf` (below)
 or a bad environment exits **2 before touching anything**.
+
+**What a stop may signal.** `stop` (and every restart) signals only processes this stack's own
+`start` started, and is done once all of them are gone:
+
+- A process number alone is no proof: the system gives it out again after a crash or a restart of
+  the PC. A stack records with it when the process started, and one that started at another time is
+  never signalled, nor taken for the service by `start`, `status` or `teardown`.
+- A service whose first process is gone while its children run on still runs: `stop` ends them,
+  `start` starts no second one, and `teardown` refuses (exit 3).
+- An N another existing checkout holds is refused (exit 2) from everywhere but that checkout; an
+  orphan's (its checkout gone) is stopped from anywhere.
+
+The example's `stack.d/lib.sh` does the first two (`$RUN/<name>.pid` holds the number alone, `$RUN/<name>.start` when it
+started; `STACK_PID_FILE` in the services' environment marks their children), its `./stack` the third.
 
 ### The main checkout's
 
@@ -218,10 +233,12 @@ file is the one record.
 
 **In use** means N's home holds an `owner` file. The home is `~/.local/state/<NAME_PREFIX>/i<N>`
 (below), and `owner` holds the real path of the checkout whose instance it is (a workspace's
-checkout when run inside one of its members). A home with logs but no `owner` is free.
+checkout when run inside one of its members): its first line. A home with logs but no `owner` is free,
+and so is one whose `owner` is empty (a `./stack` that crashed while it made the file).
 
 - `bootstrap --instance N` (so `start` too) records N first: it makes the home (`mkdir -p`) and
-  creates `owner` exclusively (bash's `set -C`: of two checkouts racing for one N, one wins). An
+  creates `owner` exclusively, whole (written beside, then linked in: of two checkouts racing for one N,
+  one wins, and a crash never leaves it empty). An
   `owner` naming this checkout is its own N: it goes on. One naming another checkout refuses
   (exit 3), touching nothing, and says which: **held** by `<path>` (that checkout exists), or an
   **orphan** of `<path>` (gone: its instance was never torn down; `./stack teardown --instance N`
@@ -232,7 +249,7 @@ checkout when run inside one of its members). A home with logs but no `owner` is
   lowest N the checkout owns, and releases the one it took when that isn't it.
 - `teardown --instance N` frees N: it removes `owner` last, after everything else. From the main
   checkout it (and `stop --instance N` before it) acts on an orphan, which is how `discard` ends a
-  playground whose folder is gone; it refuses (exit 2) an N another existing checkout holds.
+  playground whose folder is gone; both refuse (exit 2) an N another existing checkout holds, from anywhere.
 - **A checkout keeps its N** until its teardown, whatever the ranges say now; a caller that wants
   it asks `./stack status --instance auto` (its first line), never a rule of its own.
 
@@ -270,7 +287,8 @@ main_worktree() {
 **The stack's own switches come from the environment**: a choice an instance may or may not
 want (`WITH_FACEKIT=1`, `TTS_DEVICE=cuda:0`) is a variable the stack reads with a default
 (`${WITH_FACEKIT:-0}`), never a separate verb or a file edit; `status` says which way it
-went. Names are upper case and never `STACK_*`, which are the contract's.
+went. Names are upper case and never `STACK_*`, which are the contract's (`STACK_PID_FILE` is one a stack sets, in its
+services' environment).
 
 ## Rules
 

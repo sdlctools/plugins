@@ -161,7 +161,10 @@ stack-resources.sh propose --prefix <prefix> --services <the long-running servic
 
 - Never touch the main checkout's own services or data from an instance; copy what it needs.
 - Never print a secret; generate an instance's secrets once and keep them until `teardown`.
-- Kill by PID file (a process group), never by name: `pkill -f vite` kills every instance.
+- Kill by PID file (a process group), never by name: `pkill -f vite` kills every instance. A PID file's number may be
+  another process's by now: start, find and stop services with `lib.sh`'s `launch`, `alive` and `stop_svc` only, and never
+  read a `.pid` file yourself. `stop` calls `refuse_others` for every instance, and a verb without `--instance`
+  `main_checkout_only`, as the example does.
 - Never `git submodule deinit` or change git config in a checkout (`clone`'s branches and
   `discard`'s removals aside).
 - Optional parts are switches in the environment (the contract's *The environment*); name
