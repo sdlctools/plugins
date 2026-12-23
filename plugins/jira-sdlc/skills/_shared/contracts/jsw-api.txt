@@ -24,7 +24,9 @@
 # to start a new session instead of resuming the last, `anyway: true` (`--anyway`) to go on beside a linked subagent at
 # work there (409 without it), answered with the turn (a run: its id is `wait`'s RUN), and the
 # chat read back, each turn's message and reply, the refusal ("" when a message can be sent) and `resume` (the session
-# the next message resumes, null when it starts one).
+# the next message resumes, null when it starts one). The app also takes `chat`, `profile` and `subagents` (a worker
+# profile's id, or "same": what the chat's subagents run on from this message on), which jsw doesn't send yet (backlog
+# 945), and answers each turn, and each of `chats`, with its `subagents` ({profile, model, effort}, null = as the chat).
 # `playground-agent` is `playground agent`: a lead's subagent linked to the playground it works in, by the id the Agent
 # tool gave (the run scope): from the calling lead's own conversation, or from the one `session` names; answered 201, or
 # 200 with `linked` false when it already was, with the subagent as its transcript says (`model` and `cost_usd` "" and

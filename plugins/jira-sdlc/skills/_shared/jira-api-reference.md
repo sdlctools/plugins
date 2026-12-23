@@ -940,7 +940,10 @@ jsw [--url URL] <command>
   it has had and its last context, to choose by). A turn holds the worktree as an executor run does (one at a time; a
   Discard waits for it), commits every change on `playground/<name>` and never pushes; its asks and permissions are
   cards like any run's (`ask answer`). `say` prints the turn: `wait <its id> --until end`, then `chat` reads its
-  reply. After Convert to issue (JSW-123) the chat is kept, read only, on the issue view, and `say` is refused.
+  reply. The API's body also takes `chat` (which of the playground's chats), `profile` (the worker profile it runs on
+  from this message on) and `subagents` (what its subagents run on from then: a profile's id, fixed whatever the chat
+  asks for, or `"same"` as the chat); `playground say` has no option for them yet (backlog 945).
+  After Convert to issue (JSW-123) the chat is kept, read only, on the issue view, and `say` is refused.
   **A lead's own subagents**: a lead that has a subagent (the Agent tool) work in a playground's worktree runs
   `playground agent <playground> <agent id>` as soon as the tool answers with the id: the lead works from its own
   folder, so the app can't tell where its subagents work. The playground's Subagents tab then shows it (under the
