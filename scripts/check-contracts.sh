@@ -332,7 +332,8 @@ contract_run jsw-api entry-confirm entry_reads
 playground_reads() {
   local f="$P/jsw.sh"
   grep -qF '_call POST "/api/v1/playgrounds/$id/chat/"' "$f" && echo 'POST /api/v1/playgrounds/<id>/chat/'
-  grep -qF "'{message: \$m}'" "$f" && grep -qF "'. + {fresh: true}'" "$f" && echo 'sends .message .fresh'
+  grep -qF "'{message: \$m}'" "$f" && grep -qF "'. + {fresh: true}'" "$f" && grep -qF "'. + {anyway: true}'" "$f" \
+    && echo 'sends .message .fresh .anyway'
   grep -qF "_CHAT_TURN_JQ='{id, status," "$f" && echo 'reads .id .status'
   grep -qF '_call GET "/api/v1/playgrounds/$id/chat/"' "$f" && echo 'GET /api/v1/playgrounds/<id>/chat/'
   grep -qF '{playground, session_id, resume, live, refusal, count, turns: [.turns[] | $_CHAT_TURN_JQ]}' "$f" \
@@ -341,6 +342,15 @@ playground_reads() {
   grep -qF '| {id, name, branch, project: .project.slug,' "$f" && echo 'reads .playgrounds[].id .playgrounds[].name .playgrounds[].project.slug'
 }
 contract_run jsw-api playground playground_reads
+# A lead's subagent linked to a playground: what playground agent posts and prints (a line only when its literal is there).
+playground_agent_reads() {
+  local f="$P/jsw.sh"
+  grep -qF '_call POST "/api/v1/playgrounds/$id/agents/"' "$f" && echo 'POST /api/v1/playgrounds/<id>/agents/'
+  grep -qF "'{agent: \$a} + (if \$s == \"\" then {} else {session: \$s} end)'" "$f" && echo 'sends .agent .session'
+  grep -qF "'{linked, playground, agent: (.agent | {id, session, description, state, model, cost_usd})}'" "$f" \
+    && echo 'reads .linked .playground .agent.id .agent.session .agent.description .agent.state .agent.model .agent.cost_usd'
+}
+contract_run jsw-api playground-agent playground_agent_reads
 # JSW-127: the lead's writes on a backlog item, each route, what it sends, and the item it prints as the app answers it
 # (a line only when its literal is there).
 backlog_reads() {
