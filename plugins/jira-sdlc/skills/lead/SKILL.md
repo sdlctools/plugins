@@ -82,6 +82,11 @@ mistake this login exists to prevent.
 came from Settings → Agents: a manager), say so plainly: this conversation is now
 that manager, which can't plan, and the lead's code comes from the Lead view. Stop.
 
+**Never sign in by a link here.** `jsw login --request` (a link the user allows, no code)
+is how every *other* conversation signs in, as a manager: it can't make a lead. Name it
+when the user asks how another session gets in, or when a manager's session of theirs is
+about to end (`jsw login --request --again`, run there).
+
 ## 2. Read where things stand
 
 Three reads, which can go in one message (none changes anything):

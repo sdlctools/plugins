@@ -1,7 +1,7 @@
 # contract: jsw-api
 # kind: script
 # source: skills/_shared/scripts/posix/jsw.sh
-# parser: core/version.py (API_VERSION), core/events.py (EVENTS_VERSION), core/agent_views.py (AgentRunsView), core/setup_runs.py (queue_run's run.queued), core/landing.py (agent_landings, landing_payload, queue_landing's landing.queued), core/views.py (LandingDetailView, IssueMergeView), core/playground_chat.py (read, turn_payload; core/views.py's PlaygroundChatView), core/playground_agents.py (link; core/views.py's PlaygroundAgentsView), core/backlog_views.py (ProjectBacklogActions; core/backlog.py's edit, merge, reject, reopen, done_by_issue, item_payload), core/setup_views.py (run_relink; core/setup_runs.py's relink, detail)
+# parser: core/version.py (API_VERSION), core/events.py (EVENTS_VERSION), core/agent_views.py (AgentRunsView), core/setup_runs.py (queue_run's run.queued), core/landing.py (agent_landings, landing_payload, queue_landing's landing.queued), core/views.py (LandingDetailView, IssueMergeView), core/playground_chat.py (read, turn_payload; core/views.py's PlaygroundChatView), core/playground_agents.py (link; core/views.py's PlaygroundAgentsView), core/backlog_views.py (ProjectBacklogActions; core/backlog.py's edit, merge, reject, reopen, done_by_issue, item_payload), core/setup_views.py (run_relink; core/setup_runs.py's relink, detail), core/login_request_views.py (core/login_requests.py's ask, state_of, collect), core/front_door.py (X-Jsw-Ends-In)
 # checked-by: scripts/check-contracts.sh
 # what: the other way round (JSW-43): jsw.sh is a session's command over the app's API, and the app serves it. Every
 # call first reads `GET status/version/`, `{api, events}`, and stops (exit 7) unless both are the ones jsw.sh speaks
@@ -38,6 +38,11 @@
 # `relink` (JSW-128) is `run relink RUN`: the run's project read from its detail, then the relink route (the plan
 # scope), answered with the run as `run show` has it, its record read from the world again (an assigner's issue_keys
 # from Jira, an executor's or a reviewer's prs and pr_url from GitHub), and `relinked`: what it read and what moved.
+# `login-request` (backlog 49) is signing in by a link the user allows: `login --request` asks (201: what the user will
+# see, and the `secret`, made once, which jsw keeps and never prints), `login --wait` long-polls the state (`pending`,
+# `allowed`, `denied`, `ended`, `collected`; never the token) and, once allowed, collects the token with that secret,
+# once (409 when it isn't allowed, or was collected). The last line is the header on every answer to a session near its
+# end, the seconds it has left; an app without it sends none.
 
 === handshake
 {"api": 1, "events": 1}
@@ -98,6 +103,19 @@ GET /api/v1/runs/<id>/
 reads .project
 POST /api/v1/projects/<slug>/runs/<id>/relink/
 reads .id .issue_keys .prs .pr_url .relinked
+exit=0
+
+=== login-request
+POST /api/v1/agent/requests/
+sends .again .label .scopes .lane .hours .replaces
+reads .secret .request.id .request.check .request.label .request.scopes .request.lane .request.hours .request.left_out .request.minutes .request.expires_at .request.path .request.web
+POST /api/v1/agent/requests/state/
+sends .secret .wait
+reads .state
+POST /api/v1/agent/requests/collect/
+sends .secret
+reads .token .session
+header X-Jsw-Ends-In
 exit=0
 
 === entry-confirm

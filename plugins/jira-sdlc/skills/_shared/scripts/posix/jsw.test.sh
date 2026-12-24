@@ -99,8 +99,14 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
+        if CONFIG.get("ends_in"):
+            self.send_header("X-Jsw-Ends-In", str(CONFIG["ends_in"]))
         self.end_headers()
         self.wfile.write(data)
+
+    def close_now(self):  # the connection lost, with no answer
+        self.close_connection = True
+        self.connection.shutdown(2)
 
     def handle_any(self):
         url = urlsplit(self.path)
@@ -148,6 +154,44 @@ class H(BaseHTTPRequestHandler):
         if token == "tok-lead" and conv != CONFIG.get("lead"):
             return self.send(401, {"error": f"lead-1 is bound to conversation {CONFIG.get('lead')}: this call comes "
                                             f"from {'conversation ' + conv if conv else 'no conversation'}"})
+        # Signing in by a link: one request at a time. CONFIG: login_state (what a wait reads), login_drop (this many
+        # waits lose their connection), login_503 (this many find the app restarting), collect_drop (the token's answer
+        # is lost).
+        if p == "/api/v1/agent/requests/":
+            if CONFIG.get("login_refuse"):
+                return self.send(409, {"error": "5 sign-in requests wait for the user already"})
+            CONFIG["login_n"] = CONFIG.get("login_n", 0) + 1
+            CONFIG.update(login_conv=conv, login_state=CONFIG.get("login_next", "pending"))
+            n = CONFIG["login_n"]
+            return self.send(201, {"secret": f"sec-{n}", "request": {
+                "id": f"abc{n}", "check": "KXT-479", "label": body.get("label", ""), "scopes": body.get("scopes", ["read"]),
+                "lane": body.get("lane", []), "hours": body.get("hours", 12), "left_out": [], "minutes": CONFIG.get("login_minutes", 10),
+                "expires_at": "2999-01-01T00:00:00Z", "path": f"/allow/abc{n}", "web": "http://127.0.0.1:8790"}})
+        if p in ("/api/v1/agent/requests/state/", "/api/v1/agent/requests/collect/"):
+            what = "collect" if "collect" in p else "login"
+            if CONFIG.get(what + "_drop"):
+                CONFIG[what + "_drop"] -= 1
+                if what == "collect":
+                    CONFIG["login_state"] = "collected"
+                return self.close_now()
+            if CONFIG.get(what + "_503"):
+                CONFIG[what + "_503"] -= 1
+                return self.send(503, "<h1>starting</h1>", "text/html")
+            if (body or {}).get("secret") != f"sec-{CONFIG.get('login_n', 0)}":
+                return self.send(404, {"error": "no sign-in request answers to this secret"})
+            if what == "login":
+                deadline = time.time() + CONFIG.get("login_wait", 0)
+                while CONFIG["login_state"] == "pending" and time.time() < deadline:
+                    time.sleep(0.05)
+                return self.send(200, {"state": CONFIG["login_state"]})
+            if conv != CONFIG["login_conv"]:
+                return self.send(403, {"error": "this request was made from another conversation"})
+            if CONFIG["login_state"] != "allowed":
+                return self.send(409, {"error": "not now"})
+            CONFIG["login_state"] = "collected"
+            return self.send(201, {"token": "tok-1", "session": {
+                "id": 3, "label": "deploys", "role": "manager", "state": "live", "scopes": ["read", "run"], "lane": ["JSW-1"],
+                "created": "2026-12-24T08:00:00.123456Z", "expires_at": "2026-12-24T14:00:00.123456Z", "conversation_id": conv}})
         if p == "/api/v1/agent/exchange/":
             code = (body or {}).get("code")
             if code == "good":
@@ -178,7 +222,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(404, "<h1>Not Found</h1>", "text/html")
             if not token:
                 return self.send(401, {"error": "agent/runs/ lists the calling agent session's own runs, and this call "
-                                                "has no agent token (jsw login --code …)"})
+                                                "has no agent token (jsw login --request)"})
             if CONFIG.get("mine_fail"):
                 return self.send(500, "<h1>Server Error</h1>", "text/html")
             after = int(q.get("after", 0))
@@ -440,12 +484,12 @@ run whoami; rc "whoami -> 0" 0 $?
 eq "whoami sends the stored token" '"Bearer tok-1"' "$(last .auth)"
 eq "and no conversation outside one" '""' "$(last .conversation)"
 JSW_TOKEN=nope J whoami >/dev/null 2>"$ERR"; rc "JSW_TOKEN wins, and a bad one -> 3" 3 $?
-has "a 401 says how to get a new token" "jsw login --code" "$(cat "$ERR")"
+has "a 401 says how to get a new token" "jsw login --request" "$(cat "$ERR")"
 run logout; rc "logout -> 0" 0 $?
 [ -e "$TF" ] && _c no "logout removes the token file" || _c ok "logout removes the token file"
 run whoami; eq "without a token the app sees nobody" "none" "$(jq -r .kind "$OUT")"
 run run executor JSW-2 --fresh; rc "a write without a token -> 5" 5 $?
-has "the refusal says to log in" "jsw login --code" "$(cat "$ERR")"
+has "the refusal says to log in" "jsw login --request" "$(cat "$ERR")"
 J login --code good >/dev/null
 
 # 2b. a token per conversation, the id on every call (JSW-55) ----------------
@@ -494,6 +538,93 @@ eq "it approves on the issue's project" "POST /api/v1/projects/p/issues/JSW-1/re
 run approve; rc "approve without a key -> 2" 2 $?
 run logout; rc "the lead's logout -> 0" 0 $?
 [ -e "$LF" ] && _c no "it removes this conversation's token" || _c ok "it removes this conversation's token"
+
+# 2d. signing in by a link the user approves ----------------------------------
+export JSW_LOGIN_RETRY_S=0.1
+D="$TMP/config/jira-sdlc/jsw"; RF="$D/$KEY.conv-A.request"; TA="$D/$KEY.conv-A.json"
+no_secret() { case "$(cat "$OUT" "$ERR")" in *sec-*|*tok-*) _c no "$1" ;; *) _c ok "$1" ;; esac; }
+run login --request --label deploys --scopes read,run --lane JSW-1 --hours 6; rc "login --request -> 0" 0 $?
+eq "it ends at once, with the link and the check code" '["http://127.0.0.1:8790/allow/abc1","KXT-479"]' "$(jq -c '[.link, .check]' "$OUT")"
+eq "and says what comes next" "jsw login --wait" "$(jq -r .next "$OUT")"
+eq "it asks for what was named" '{"label":"deploys","scopes":["read","run"],"lane":["JSW-1"],"hours":6}' "$(last -c .body)"
+eq "for this conversation, with no token" '["conv-A",""]' "$(last -c '[.conversation, .auth]')"
+no_secret "its secret is never printed"
+eq "the secret is kept 0600" "600" "$(stat -c %a "$RF")"
+eq "in the 0700 folder" "700" "$(stat -c %a "$D")"
+stub config '{"login_state": "allowed"}'
+run login --wait; rc "login --wait, allowed -> 0" 0 $?
+eq "it answers as login --code does" '["deploys","conv-A","'"$TA"'"]' "$(jq -c '[.session.label, .conversation, .token_file]' "$OUT")"
+no_secret "neither the secret nor the token is printed"
+eq "the token is this conversation's file" "tok-1" "$(jq -r .token "$TA")"
+eq "0600" "600" "$(stat -c %a "$TA")"
+[ -e "$RF" ] && _c no "the request's file is gone" || _c ok "the request's file is gone"
+run whoami; eq "the token is used from then on" '"Bearer tok-1"' "$(last .auth)"
+run login --wait; rc "nothing waits -> 4" 4 $?
+
+# asked again: what the conversation had, its end near or past
+stub config '{"ends_in": 1200}'
+run whoami; has "an answer near the session's end says so" "ends in 20 min" "$(cat "$ERR")"
+has "and how to go on" "jsw login --request --again" "$(cat "$ERR")"
+run runs cost 10 11; eq "once a command, however many calls" "1" "$(grep -c 'ends in' "$ERR")"
+stub config '{"ends_in": 0}'
+run whoami; eq "nothing otherwise" "" "$(cat "$ERR")"
+JSW_TOKEN=nope J whoami >/dev/null 2>"$ERR"; has "a 401 where a session was says --again" "login --request --again" "$(cat "$ERR")"
+run login --request --again; rc "login --request --again -> 0" 0 $?
+eq "it asks for the label, scopes, lane and hours it had" '{"again":true,"label":"deploys","scopes":["read","run"],"lane":["JSW-1"],"hours":6}' "$(last -c .body)"
+run login --request --again --hours 2; eq "an option given wins, and the request before is replaced" '[2,"sec-2"]' "$(last -c '[.body.hours, .body.replaces]')"
+CLAUDE_CODE_SESSION_ID=conv-B J login --request --again >/dev/null 2>"$ERR"; rc "--again with no session before -> 4" 4 $?
+
+# denied, ended, and what a wait lives through
+stub config '{"login_state": "denied"}'
+run login --wait; rc "denied -> 8" 8 $?
+has "said plainly" "the user denied the sign-in" "$(cat "$ERR")"
+[ -e "$TA" ] && _c ok "the token it had stays" || _c no "the token it had stays"
+J login --request >/dev/null; stub config '{"login_state": "ended"}'
+run login --wait; rc "ended unanswered -> 9" 9 $?
+[ -e "$RF" ] && _c no "its file is gone" || _c ok "its file is gone"
+J login --request >/dev/null; stub config '{"login_wait": 5, "login_drop": 2, "login_503": 2}'
+J login --wait >"$OUT" 2>"$ERR" & W=$!
+sleep 1.2; kill -0 "$W" 2>/dev/null && _c ok "a lost connection and a restarting app are waited out" || _c no "a lost connection and a restarting app are waited out"
+stub config '{"login_state": "allowed"}'
+wait "$W"; rc "and the answer still arrives -> 0" 0 $?
+eq "said once" "1" "$(grep -c 'does not answer now' "$ERR")"
+stub config '{"login_wait": 0, "collect_drop": 1}'
+J login --request >/dev/null; stub config '{"login_state": "allowed"}'
+run login --wait; rc "the token's own answer lost -> 5, never asked for twice" 5 $?
+has "and says to ask again" "ask again, jsw login --request" "$(cat "$ERR")"
+stub config '{"login_minutes": -3}'; J login --request >/dev/null; stub config '{"login_minutes": 10, "login_503": 99}'
+run login --wait; rc "an app gone past the request's end -> 6" 6 $?
+stub config '{"login_503": 0, "login_refuse": true}'
+run login --request; rc "refused by the app -> 5" 5 $?
+has "with its reason" "wait for the user already" "$(cat "$ERR")"
+stub config '{"login_refuse": false}'
+J login --request >/dev/null; stub config '{"login_n": 77}'
+run login --wait; rc "a request the app doesn't know -> 4" 4 $?
+
+# the address of the link: the user's browser may reach the app elsewhere (an SSH tunnel's end)
+run login --request --web http://localhost:18790/; eq "--web is the link's address" "http://localhost:18790" "$(jq -r '.link | split("/allow/")[0]' "$OUT")"
+CLAUDE_CODE_SESSION_ID=conv-B J login --request >"$OUT" 2>"$ERR"
+eq "remembered for this app, in the next conversation too" "http://localhost:18790" "$(jq -r '.link | split("/allow/")[0]' "$OUT")"
+JSW_WEB_URL=http://pc2:8790 J login --request >"$OUT" 2>"$ERR"; eq "JSW_WEB_URL names it too" "http://pc2:8790" "$(jq -r '.link | split("/allow/")[0]' "$OUT")"
+run login --request --web app; eq "--web app: the app's own again" "http://127.0.0.1:8790" "$(jq -r '.link | split("/allow/")[0]' "$OUT")"
+run login --request; eq "and it stays so" "http://127.0.0.1:8790" "$(jq -r '.link | split("/allow/")[0]' "$OUT")"
+run login --request --web localhost:18790; rc "an address that isn't a URL -> 2" 2 $?
+
+# one command for a terminal, and what doesn't go together
+stub config '{"login_next": "allowed"}'
+run login --request --wait; rc "login --request --wait -> 0" 0 $?
+has "its link is said before it waits, on stderr" "/allow/" "$(cat "$ERR")"
+has "with the check code" "KXT-479" "$(cat "$ERR")"
+eq "and stdout is one document, the session's" "deploys" "$(jq -r .session.label "$OUT")"
+stub config '{"login_next": "pending"}'
+run login; rc "login alone -> 2" 2 $?
+run login --code good --request; rc "--code with --request -> 2" 2 $?
+run login --wait --hours 2; rc "--wait with an option of a request -> 2" 2 $?
+run login --request --hours two; rc "--hours that isn't a number -> 2" 2 $?
+J login --request >/dev/null; run logout
+[ -e "$RF" ] || [ -e "$TA" ] && _c no "logout forgets the token and the waiting request" || _c ok "logout forgets the token and the waiting request"
+J login --code lead >/dev/null; run login --request --again; rc "a lead asks for no manager's sign-in again -> 4" 4 $?
+J logout >/dev/null
 unset CLAUDE_CODE_SESSION_ID
 run ask answer 8 --allow; rc "a manager's decision of a permission card -> 5" 5 $?
 has "the app says it is the user's" "that is the user's" "$(cat "$ERR")"
@@ -1009,7 +1140,7 @@ run wait --mine 11; rc "wait --mine with a RUN -> 2" 2 $?
 has "they are exclusive" "--mine" "$(cat "$ERR")"
 run wait 11 --mine; rc "wait RUN --mine -> 2" 2 $?
 ( export XDG_CONFIG_HOME="$TMP/no-token"; J wait --mine --timeout 1 >"$OUT" 2>"$ERR" ); rc "wait --mine with no token -> 3" 3 $?
-has "it asks for a start code" "start code" "$(cat "$ERR")"
+has "it says how to sign in" "jsw login --request" "$(cat "$ERR")"
 JSW_TOKEN=nope J wait --mine --timeout 1 >"$OUT" 2>"$ERR"; rc "wait --mine with a token the app refuses (401) -> 3" 3 $?
 export JSW_TOKEN=tok-1
 stub config '{"mine": []}'

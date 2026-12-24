@@ -279,7 +279,8 @@ setup and the full story.
   managed by the web app, a coding assistant's session drives it with the bundled
   `jsw.sh` (POSIX): it runs the executor and the reviewer, waits on their asks and
   ends, reads their reports and costs, answers their question cards and works the
-  backlog, through the app's API with an agent session's token (`jsw login --code`).
+  backlog, through the app's API with an agent session's token (`jsw login --request`: a link
+  you allow in the app, nothing to copy).
   The skills don't need it. Its command surface is in the shared reference's §14.
 
 - **[GitHub-for-Jira](https://github.com/github/github-for-jira)**

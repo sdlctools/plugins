@@ -16,8 +16,11 @@
 #
 # The app:   JSW_URL (default http://127.0.0.1:8590), or --url U before the command (refused for another host while
 #            JSW_TOKEN is set: that token goes only to JSW_URL, JSW-101).
-# Identity:  `jsw login --code <start code>` trades a start code (Settings → Agents; the
-#            lead's from Settings → Lead) for the agent session's bearer token, kept 0600 in
+# Identity:  `jsw login --request` asks to sign in: it prints a link and a check code and ends at once,
+#            the user allows it on the link's page, and `jsw login --wait` (in the background) gets the
+#            token by itself; nothing is copied. `jsw login --code <start code>` trades a start code
+#            instead (Settings → Agents; the lead's from Settings → Lead). Either way the agent
+#            session's bearer token is kept 0600 in
 #            ${XDG_CONFIG_HOME:-~/.config}/jira-sdlc/jsw/<the URL>.<conversation id>.json
 #            (a 0700 folder): one per app URL and Claude Code conversation (JSW-55).
 #            The conversation is CLAUDE_CODE_SESSION_ID, which Claude Code sets in its
@@ -29,6 +32,10 @@
 #            or a station only, a lead's code is refused there. JSW_TOKEN, when set, is
 #            used instead of the file (still from this conversation). Without a token
 #            the reads still work; every write is refused by the app.
+#            Near a session's end the app says so on every answer, and jsw on stderr, once a command:
+#            `jsw login --request --again` asks for the same rights, before the end or after it.
+# The link:  the app gives its own address of its pages; --web U or JSW_WEB_URL names the one the user's
+#            browser uses (an SSH tunnel's end), kept beside the token files, one per app URL.
 # Handshake: every call first reads GET status/version/ and stops when the app's API or
 #            events version isn't the one this command speaks (exit 7).
 #
@@ -36,8 +43,8 @@
 #   a reason on stderr. The token is never printed.
 # Exit codes: 0 ok · 1 unexpected (the app's 5xx, a bad answer) · 2 usage · 3 auth (401:
 #   a token unknown, revoked or expired) · 4 not found · 5 refused, with its reason (400,
-#   403, 409; a permission card; a choice to make) · 6 the app unreachable · 7 a version
-#   mismatch. A wait that times out is exit 0 with "woke": "timeout"; `wait --mine` with no run of its own, exit 0
+#   403, 409, 429; a permission card; a choice to make) · 6 the app unreachable · 7 a version
+#   mismatch · 8 the user denied the sign-in · 9 the sign-in request ended unanswered. A wait that times out is exit 0 with "woke": "timeout"; `wait --mine` with no run of its own, exit 0
 #   with "woke": "idle"; a wait that fails once its cursor is taken prints "woke": "error" with that `after`, and
 #   exits with the failure's code.
 #
@@ -50,13 +57,14 @@
 set -u
 
 EX_OK=0; EX_ERR=1; EX_USAGE=2; EX_AUTH=3; EX_NOTFOUND=4; EX_REFUSED=5; EX_UNREACHABLE=6; EX_VERSION=7
+EX_DENIED=8; EX_ENDED=9   # a sign-in request's (login --wait)
 JSW_API=1     # the app's API_VERSION this command speaks (core/version.py)
 JSW_EVENTS=1  # the outbox contract's EVENTS_VERSION it parses (docs/events.md)
 WAIT_TYPES='run.*,setup_run.*,ask.*'
 LONGPOLL_S=60  # the app's longest events/?wait=
 
 URL="${JSW_URL:-http://127.0.0.1:8590}"
-_TOKEN=""; RESP_FILE=""; HDR_FILE=""; BODY_FILE=""
+_TOKEN=""; RESP_FILE=""; HDR_FILE=""; BODY_FILE=""; RHDR_FILE=""
 
 die() { local code=$1; shift; printf 'jsw: %s\n' "$*" >&2; exit "$code"; }
 
@@ -64,6 +72,20 @@ usage() {
   cat >&2 <<'EOF'
 usage: jsw.sh [--url URL] <command>
 
+  login --request [--label L] [--scopes S,…] [--lane KEY,…] [--hours H] [--again] [--web URL] [--wait]
+                                        ask the user to sign this conversation in: prints the link
+                                        to open and a check code to compare, and ends at once. Show
+                                        both, then run login --wait. Scopes: read, run, answer
+                                        (these three by default), sync, command, backlog; never plan
+                                        or merge. H: 12 by default, 168 at most. --again: the label,
+                                        scopes, lane and hours this conversation had. --web: the
+                                        app's address in the user's browser, remembered ('app': the
+                                        app's own again; also JSW_WEB_URL). --wait: go on to wait,
+                                        the link on stderr (a terminal)
+  login --wait                          wait for the answer to this conversation's request (10
+                                        minutes at most; a lost app or connection is waited out) and
+                                        keep the token: run it in the background. Exit 8: denied;
+                                        9: ended with no answer
   login --code CODE                     trade a start code for this conversation's token (kept
                                         0600); a lead's code binds the lead to this conversation
   logout                                forget this conversation's token for this app
@@ -299,10 +321,30 @@ _conversation() {
 # One file per app URL and conversation; outside a conversation, the URL's no-conversation file. The file of
 # the layout before JSW-55 (<the URL>.json, one per URL) is never read: it was every conversation's.
 _token_file() {
-  local key conv
-  key=$(printf '%s' "$URL" | sed 's#://#_#; s#[^A-Za-z0-9._-]#_#g')
+  local base conv
+  base=$(_url_file) || exit $?
   conv=$(_conversation) || exit $?
-  printf '%s/jira-sdlc/jsw/%s.%s.json' "${XDG_CONFIG_HOME:-$HOME/.config}" "$key" "${conv:-no-conversation}"
+  printf '%s.%s.json' "$base" "${conv:-no-conversation}"
+}
+
+_url_file() {   # what every file of this app's URL starts with
+  local key
+  key=$(printf '%s' "$URL" | sed 's#://#_#; s#[^A-Za-z0-9._-]#_#g')
+  printf '%s/jira-sdlc/jsw/%s' "${XDG_CONFIG_HOME:-$HOME/.config}" "$key"
+}
+
+# This conversation's sign-in request while it waits: its secret, which alone collects the token. Never printed.
+_request_file() { local f; f=$(_token_file) || exit $?; printf '%s.request' "${f%.json}"; }
+# The app's address in the user's browser, as last named (--web, JSW_WEB_URL): the URL's, every conversation's.
+_web_file() { printf '%s.web' "$(_url_file)"; }
+
+_keep() {   # FILE: stdin into it, whole or not at all, 0600 in a 0700 folder
+  local f=$1 dir tmp
+  dir=$(dirname "$f")
+  ( umask 077; mkdir -p "$dir" ) || die "$EX_ERR" "can't make $dir"
+  chmod 700 "$dir"
+  tmp=$(umask 077; mktemp "$dir/.login.XXXXXX") || die "$EX_ERR" "can't write in $dir"
+  { cat > "$tmp" && [ -s "$tmp" ] && chmod 600 "$tmp" && mv "$tmp" "$f"; } || { rm -f "$tmp"; die "$EX_ERR" "can't write $f"; }
 }
 
 _ready() {   # [nohandshake]
@@ -319,16 +361,29 @@ _ready() {   # [nohandshake]
   RESP_FILE=$(mktemp "${TMPDIR:-/tmp}/jsw-resp.XXXXXX")
   HDR_FILE=$(mktemp "${TMPDIR:-/tmp}/jsw-hdr.XXXXXX")    # mktemp: 0600, so the token never sits in argv
   BODY_FILE=$(mktemp "${TMPDIR:-/tmp}/jsw-body.XXXXXX")
-  trap 'rm -f "$RESP_FILE" "$HDR_FILE" "$BODY_FILE"' EXIT
+  RHDR_FILE=$(mktemp "${TMPDIR:-/tmp}/jsw-rhdr.XXXXXX")
+  trap '_say_end; rm -f "$RESP_FILE" "$HDR_FILE" "$BODY_FILE" "$RHDR_FILE"' EXIT
   _TOKEN="${JSW_TOKEN:-}"
   local f conv
   conv=$(_conversation) || exit $?
   f=$(_token_file) || exit $?
   if [ -z "$_TOKEN" ] && [ -f "$f" ]; then _TOKEN=$(jq -r '.token // empty' "$f" 2>/dev/null); fi
+  [ "$cmd" = login ] && _TOKEN=""   # a login is nobody yet: the token it replaces isn't sent
   : > "$HDR_FILE"
   [ -n "$_TOKEN" ] && printf 'Authorization: Bearer %s\n' "$_TOKEN" >> "$HDR_FILE"
   [ -n "$conv" ] && printf 'X-Jsw-Conversation: %s\n' "$conv" >> "$HDR_FILE"
   [ "${1-}" = nohandshake ] || _handshake
+}
+
+# The app says on an answer when the session is near its end (X-Jsw-Ends-In, seconds): said once, after the command.
+_say_end() {
+  local line s=""
+  [ -f "$RHDR_FILE" ] || return 0
+  while IFS= read -r line; do   # no process of its own: it runs at the end of every command
+    case "$line" in [Xx]-[Jj][Ss][Ww]-[Ee][Nn][Dd][Ss]-[Ii][Nn]:*) s=${line#*:}; s=${s//[^0-9]/} ;; esac
+  done <"$RHDR_FILE"
+  [ -n "$s" ] || return 0
+  printf 'jsw: this session ends in %s min: ask again in time, jsw login --request --again\n' "$(( s / 60 ))" >&2
 }
 
 # ─── transport: the one curl choke point ────────────────────────────────────
@@ -338,7 +393,7 @@ HTTP_CODE=""
 _request() {
   local method=$1 path=$2 body=${3-} max=${4:-60} rc
   local -a c=(curl -sS --max-time "$max" -H "Accept: application/json" -H @"$HDR_FILE"
-              -X "$method" -o "$RESP_FILE" -w '%{http_code}')
+              -D "$RHDR_FILE" -X "$method" -o "$RESP_FILE" -w '%{http_code}')
   if [ -n "$body" ]; then
     printf '%s' "$body" > "$BODY_FILE"
     c+=(-H "Content-Type: application/json" --data-binary @"$BODY_FILE")
@@ -354,7 +409,7 @@ _request() {
     2??) return "$EX_OK" ;;
     401) _fail "$EX_AUTH" ;;
     404) _fail "$EX_NOTFOUND" ;;
-    400|403|405|409|422) _fail "$EX_REFUSED" ;;
+    400|403|405|409|422|429) _fail "$EX_REFUSED" ;;
     *) _fail "$EX_ERR" ;;
   esac
 }
@@ -369,11 +424,14 @@ _is_json() { jq -e . "$RESP_FILE" >/dev/null 2>&1; }
 _fail() {
   local why; why=$(_reason)
   [ -n "$why" ] || why="HTTP $HTTP_CODE"
-  [ "$1" = "$EX_AUTH" ] && why="$why (ask the user for a start code: Settings → Agents, or for the lead a new lead conversation in Settings → Lead; then jsw login --code …)"
-  [ "$HTTP_CODE" = 403 ] && [ -z "$_TOKEN" ] && why="$why (no token: jsw login --code …)"
+  [ "$1" = "$EX_AUTH" ] && why="$why (ask the user to sign you in: jsw login --request$(_had && printf ' --again'), and show them its link; the lead: a new lead conversation in Settings → Lead)"
+  [ "$HTTP_CODE" = 403 ] && [ -z "$_TOKEN" ] && [ "$cmd" != login ] && why="$why (no token: jsw login --request)"
   [ -n "${_QUIET:-}" ] || printf 'jsw: %s\n' "$why" >&2
   return "$1"
 }
+
+# Whether this conversation has a manager's session to ask again for (its token file stays when the session ends).
+_had() { local f; f=$(_token_file) && [ "$(jq -r '.session.role // empty' "$f" 2>/dev/null)" = manager ]; }
 
 # _call METHOD PATH [BODY] [MAX] — _request, exiting with its code on any failure.
 _call() { _request "$@" || exit $?; }
@@ -451,21 +509,126 @@ _newest_id() {
 
 # ─── identity ───────────────────────────────────────────────────────────────
 
-# The exchange carries this conversation's id as every call does (X-Jsw-Conversation, _ready): the app binds the
-# session to it. The token it answers is this conversation's file, whatever JSW_TOKEN held.
+# Three ways in one verb: --request asks and ends (a Claude Code session can show a command's output only once it has
+# ended), --wait waits for that request's answer, --code trades a start code.
 cmd_login() {
-  local code="" f dir tmp conv
-  while [ $# -gt 0 ]; do case "$1" in --code) code="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;; *) usage ;; esac; done
-  [ -n "$code" ] || usage
+  local code="" request=0 wait=0 again=0 web="" label="" scopes="" lane="" hours="" asked=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --request) request=1; shift; continue ;;
+      --wait)    wait=1; shift; continue ;;
+      --again)   again=1; asked=1; shift; continue ;;
+    esac
+    [ $# -ge 2 ] || usage
+    case "$1" in
+      --code)   code="$2" ;;
+      --label)  label="$2"; asked=1 ;;
+      --scopes) scopes="$2"; asked=1 ;;
+      --lane)   lane="$2"; asked=1 ;;
+      --hours)  _int --hours "$2"; hours="$2"; asked=1 ;;
+      --web)    web="$2"; asked=1 ;;
+      *) usage ;;
+    esac
+    shift 2
+  done
+  if [ -n "$code" ]; then
+    [ "$request$wait" = 00 ] && [ -z "$asked" ] || usage
+    # The exchange carries this conversation's id as every call does (X-Jsw-Conversation, _ready): the app binds the
+    # session to it.
+    _call POST /api/v1/agent/exchange/ "$(jq -nc --arg c "$code" '{code: $c}')"
+    _signed_in
+  elif [ "$request" = 1 ]; then
+    _login_request
+    [ "$wait" = 1 ] || { jq 'del(.secret, .until) + {next: "jsw login --wait"}' "$(_request_file)"; return; }
+    jq -r '"jsw: open \(.link)\njsw: and allow it if the page shows the check code \(.check)"' "$(_request_file)" >&2
+    _login_wait
+  else
+    [ "$wait" = 1 ] && [ -z "$asked" ] || usage
+    _login_wait
+  fi
+}
+
+# The token just answered ($RESP_FILE) is this conversation's file, whatever JSW_TOKEN held.
+_signed_in() {
+  local f conv
   conv=$(_conversation) || exit $?
-  _call POST /api/v1/agent/exchange/ "$(jq -nc --arg c "$code" '{code: $c}')"
-  f=$(_token_file) || exit $?; dir=$(dirname "$f")
-  ( umask 077; mkdir -p "$dir" ) || die "$EX_ERR" "can't make $dir"
-  chmod 700 "$dir"
-  tmp=$(umask 077; mktemp "$dir/.login.XXXXXX") || die "$EX_ERR" "can't write in $dir"
-  jq --arg u "$URL" --arg c "$conv" '{url: $u, conversation: $c, token: .token, session: .session}' "$RESP_FILE" > "$tmp" \
-    && chmod 600 "$tmp" && mv "$tmp" "$f" || { rm -f "$tmp"; die "$EX_ERR" "can't write $f"; }
+  f=$(_token_file) || exit $?
+  jq --arg u "$URL" --arg c "$conv" '{url: $u, conversation: $c, token: .token, session: .session}' "$RESP_FILE" | _keep "$f" || exit $?
   jq --arg f "$f" --arg c "$conv" '{session: .session, conversation: $c, token_file: $f}' "$RESP_FILE"
+}
+
+# The address the link is opened at: --web, JSW_WEB_URL, the one kept from before, else the app's own ($1).
+_web() {
+  local kept; kept=$(_web_file)
+  [ -n "$web" ] || web="${JSW_WEB_URL:-}"
+  if [ "$web" = app ]; then rm -f "$kept"; web=""
+  elif [ -n "$web" ]; then printf '%s\n' "$web" | _keep "$kept" || exit $?
+  elif [ -f "$kept" ]; then web=$(head -1 "$kept")
+  fi
+  [ -n "$web" ] || web=$1
+  web=${web%/}
+}
+
+# login --request: cmd_login's options. The request, its link and its secret in this conversation's request file.
+_login_request() {
+  local f conv body='{}' had at="${web:-${JSW_WEB_URL:-}}"
+  [ -z "$at" ] || [ "$at" = app ] || [[ "$at" =~ ^https?://[^/[:space:]]+(/[^[:space:]]*)?$ ]] \
+    || die "$EX_USAGE" "--web (JSW_WEB_URL) is the app's address in the user's browser, an http(s) URL, or 'app' (got '$at')"
+  conv=$(_conversation) || exit $?
+  f=$(_request_file) || exit $?
+  if [ "$again" = 1 ]; then
+    had=$(_token_file) || exit $?
+    _had || die "$EX_NOTFOUND" "this conversation had no manager's session at $URL to ask again for: jsw login --request --scopes … (the lead: a new lead conversation in Settings → Lead)"
+    # Its life in hours, from its own times (ISO 8601, UTC, fractions dropped).
+    body=$(jq -c 'def t: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601;
+      .session | {again: true, label: .label, scopes, lane, hours: ([(((.expires_at | t) - (.created | t)) / 3600 | round), 1] | max)}' "$had") \
+      || die "$EX_ERR" "can't read what $had says this conversation had: ask with --scopes …"
+  fi
+  body=$(jq -c --arg l "$label" --arg s "$scopes" --arg k "$lane" --arg h "$hours" '
+    def words: [splits("[\\s,]+") | select(. != "")];
+    . + (if $l != "" then {label: $l} else {} end) + (if $s != "" then {scopes: ($s | words)} else {} end)
+      + (if $k != "" then {lane: ($k | words)} else {} end) + (if $h != "" then {hours: ($h | tonumber)} else {} end)' <<<"$body")
+  # Its own request from before, still waiting: the new one takes its place, or the user would see two.
+  if [ -f "$f" ]; then body=$(jq -c --slurpfile was "$f" '. + {replaces: $was[0].secret}' <<<"$body"); fi
+  _call POST /api/v1/agent/requests/ "$body"
+  _web "$(jq -r '.request.web' "$RESP_FILE")"
+  jq --arg w "$web" --arg c "$conv" --argjson now "$(date +%s)" '.secret as $s | .request
+    | {link: ($w + .path), check, label: .label, scopes, lane, hours, left_out, minutes, expires_at, conversation: $c, request: .id,
+       secret: $s, until: ($now + .minutes * 60)}' "$RESP_FILE" | _keep "$f" || exit $?
+}
+
+# login --wait: the answer to this conversation's request, then its token. The secret goes in the calls' bodies, from
+# the file, never on a command line. The app gone, restarting or too busy, or a connection lost: tried again until the request
+# would have ended; the wait itself never carries the token, so nothing is lost with it.
+_login_wait() {
+  local f until rc said="" ask take state
+  f=$(_request_file) || exit $?
+  [ -f "$f" ] || die "$EX_NOTFOUND" "no sign-in request of this conversation waits: jsw login --request makes one"
+  until=$(jq -r '.until + 150' "$f")   # past the app's own end and its grace for collecting
+  ask=$(jq -c '{secret, wait: 25}' "$f"); take=$(jq -c '{secret}' "$f")
+  while :; do
+    _QUIET=1; _request POST /api/v1/agent/requests/state/ "$ask" 40 2>/dev/null; rc=$?; _QUIET=""
+    state=$(jq -r '.state // empty' "$RESP_FILE" 2>/dev/null)
+    if [ "$rc" = 0 ] && [ "$state" = allowed ]; then
+      state=collecting
+      _QUIET=1; _request POST /api/v1/agent/requests/collect/ "$take" 2>/dev/null; rc=$?; _QUIET=""
+      if [ "$rc" = 0 ]; then _signed_in; rm -f "$f"; return; fi
+      [ "$HTTP_CODE" = 409 ] && continue   # answered or ended meanwhile: the state says which
+    fi
+    [ "$HTTP_CODE" = 429 ] && rc=$EX_UNREACHABLE   # too many waits at once: later
+    case "$rc:$state" in
+      0:pending) continue ;;
+      0:denied) rm -f "$f"; die "$EX_DENIED" "the user denied the sign-in: go on without the app, or ask them what they want" ;;
+      0:ended) rm -f "$f"; die "$EX_ENDED" "the sign-in request ended with no answer (each waits 10 minutes): jsw login --request makes another, when the user is there" ;;
+      0:collected) rm -f "$f"; die "$EX_REFUSED" "the request's token was handed over already, once: if it didn't get here (a connection lost at that moment), ask again, jsw login --request" ;;
+      "$EX_NOTFOUND":*) rm -f "$f"; die "$EX_NOTFOUND" "the app at $URL doesn't know this request: jsw login --request makes another" ;;
+      "$EX_REFUSED":*) rm -f "$f"; _fail "$rc"; exit "$rc" ;;
+    esac
+    [ "$(date +%s)" -lt "$until" ] || { rm -f "$f"; die "$EX_UNREACHABLE" "the app at $URL didn't answer until the request had ended: once it does, jsw login --request makes another"; }
+    [ -n "$said" ] || printf 'jsw: the app at %s does not answer now: still waiting for the sign-in\n' "$URL" >&2
+    said=1
+    sleep "${JSW_LOGIN_RETRY_S:-3}"
+  done
 }
 
 # Only this conversation's token: another conversation's file is its own.
@@ -473,7 +636,7 @@ cmd_logout() {
   local f conv
   conv=$(_conversation) || exit $?
   f=$(_token_file) || exit $?
-  rm -f "$f"
+  rm -f "$f" "$(_request_file)"
   jq -n --arg u "$URL" --arg c "$conv" --arg f "$f" '{logged_out: $u, conversation: $c, token_file: $f}'
 }
 

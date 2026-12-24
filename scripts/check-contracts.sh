@@ -380,6 +380,25 @@ relink_reads() {
   grep -qF "with \`relinked\`: what it read" "$f" && echo 'reads .id .issue_keys .prs .pr_url .relinked'
 }
 contract_run jsw-api relink relink_reads
+# Backlog 49: login --request, what it sends and keeps; login --wait, the state and the token (a line only when its
+# literal is there).
+login_request_reads() {
+  local f="$P/jsw.sh"
+  grep -qF '_call POST /api/v1/agent/requests/ "$body"' "$f" && echo 'POST /api/v1/agent/requests/'
+  grep -qF '.session | {again: true, label: .label, scopes, lane, hours:' "$f" && grep -qF "'. + {replaces: \$was[0].secret}'" "$f" \
+    && echo 'sends .again .label .scopes .lane .hours .replaces'
+  grep -qF "\$(jq -r '.request.web' \"\$RESP_FILE\")" "$f" && grep -qF "'.secret as \$s | .request" "$f" \
+    && grep -qF '{link: ($w + .path), check, label: .label, scopes, lane, hours, left_out, minutes, expires_at, conversation: $c, request: .id,' "$f" \
+    && echo 'reads .secret .request.id .request.check .request.label .request.scopes .request.lane .request.hours .request.left_out .request.minutes .request.expires_at .request.path .request.web'
+  grep -qF '_request POST /api/v1/agent/requests/state/ "$ask"' "$f" && echo 'POST /api/v1/agent/requests/state/'
+  grep -qF "ask=\$(jq -c '{secret, wait: 25}' \"\$f\")" "$f" && echo 'sends .secret .wait'
+  grep -qF "state=\$(jq -r '.state // empty' \"\$RESP_FILE\"" "$f" && echo 'reads .state'
+  grep -qF '_request POST /api/v1/agent/requests/collect/ "$take"' "$f" && echo 'POST /api/v1/agent/requests/collect/'
+  grep -qF "take=\$(jq -c '{secret}' \"\$f\")" "$f" && echo 'sends .secret'
+  grep -qF "conversation: \$c, token: .token, session: .session}'" "$f" && echo 'reads .token .session'
+  grep -qF '[Xx]-[Jj][Ss][Ww]-[Ee][Nn][Dd][Ss]-[Ii][Nn]:' "$f" && echo 'header X-Jsw-Ends-In'
+}
+contract_run jsw-api login-request login_request_reads
 
 # The credential profile, as the app writes it: the plugin's reader reads every key from it.
 PROFILES="$XDG_CONFIG_HOME/jira-sdlc/profiles"; mkdir -p "$PROFILES"; chmod 700 "$XDG_CONFIG_HOME/jira-sdlc" "$PROFILES"
