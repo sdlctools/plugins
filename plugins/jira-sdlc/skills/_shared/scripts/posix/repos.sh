@@ -594,6 +594,8 @@ if [ -n "$MEMBERS_CFG" ] || [ -n "$MEMBERS_ERR" ]; then STRATEGY=submodules; els
 PRS_HEADER=$(printf 'repo\tslug\tpr\tstate\tbase\turl')
 TMOUT_CMD=""; command -v timeout >/dev/null 2>&1 && TMOUT_CMD="timeout 30"
 GH_SH="$SC_DIR/gh.sh"
+
+. "$SC_DIR/machine/fetch.sh"   # fetch_again: every fetch goes through it
 ERRF=$(mktemp "${TMPDIR:-/tmp}/repos-err.XXXXXX")
 MC_DIR=""
 # A lock this run took is released however it ends (machine/lock.sh); scratch files go too.
@@ -756,7 +758,7 @@ contains_other() {
   [ "$2" != "$ZERO_SHA" ] && [ "$3" != "$ZERO_SHA" ] || return 1   # a pointer removed is a real conflict
   miss=$(missing_of "$1" "$2" "$3") || return 2
   if [ "$miss" != 0 ]; then
-    git -C "$1" fetch -q origin 2>/dev/null || return 2
+    fetch_again git -C "$1" fetch -q origin 2>/dev/null || return 2
     miss=$(missing_of "$1" "$2" "$3") || return 2
     [ "$miss" = 0 ] || return 1
   fi
@@ -925,7 +927,7 @@ conflict_rows() {
     has "$base" && refspecs="$refspecs +refs/heads/$base:refs/remotes/origin/$base"
     for a in $against; do has "$a" && refspecs="$refspecs +refs/heads/$a:refs/remotes/origin/$a"; done
     # shellcheck disable=SC2086  # a deliberate list of refspecs
-    if ! $TMOUT_CMD git -C "$dir" fetch -q origin $refspecs 2>"$ERRF"; then
+    if ! fetch_again $TMOUT_CMD git -C "$dir" fetch -q origin $refspecs 2>"$ERRF"; then
       row "$repo" "origin/$base" error "fetch failed: $(awk 'NF{print; exit}' "$ERRF")"; rc=4; continue
     fi
     if has "$base"; then
@@ -992,7 +994,7 @@ v_resolutions() {
     if ! printf '%s\n' "$lsr" | awk -F'\t' -v r="refs/heads/$base" '$2 == r { f = 1 } END { exit !f }'; then
       printf '%s\t-\terror\torigin has no %s\n' "$repo" "$base"; rc=4; continue
     fi
-    if ! $TMOUT_CMD git -C "$dir" fetch -q origin "+refs/heads/$OPT_BRANCH:refs/remotes/origin/$OPT_BRANCH" \
+    if ! fetch_again $TMOUT_CMD git -C "$dir" fetch -q origin "+refs/heads/$OPT_BRANCH:refs/remotes/origin/$OPT_BRANCH" \
          "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF"; then
       printf '%s\t-\terror\tfetch failed: %s\n' "$repo" "$(awk 'NF{print; exit}' "$ERRF")"; rc=4; continue
     fi
@@ -1061,7 +1063,7 @@ EOF
     1) since_out error "git $GIT_V has no merge-tree --write-tree (needs 2.38 or later)" 4 ;;
     *) since_err "git version failed" ;;
   esac
-  if ! $TMOUT_CMD git -C "$dir" fetch -q origin "+refs/heads/$OPT_BRANCH:refs/remotes/origin/$OPT_BRANCH" \
+  if ! fetch_again $TMOUT_CMD git -C "$dir" fetch -q origin "+refs/heads/$OPT_BRANCH:refs/remotes/origin/$OPT_BRANCH" \
        "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF"; then
     since_out error "fetch failed: $(awk 'NF{print; exit}' "$ERRF")" 4
   fi
@@ -1139,7 +1141,7 @@ own_base() { s_list | awk -F'\t' -v r="$1" 'NR > 1 && $1 == r { print $5; exit }
 story_into_member() {
   local own; own=$(own_base "$1")
   case "$own" in error|-|"") jst_branches "$ROOT/$1"; fail "$1: its base can't be read: ${JST_BR_ERR:-not checked out}" ;; esac
-  git -C "$ROOT/$1" fetch -q origin "$own" 2>"$ERRF" || fail "$1: can't fetch origin/$own: $(awk 'NF{print; exit}' "$ERRF")"
+  fetch_again git -C "$ROOT/$1" fetch -q origin "$own" 2>"$ERRF" || fail "$1: can't fetch origin/$own: $(awk 'NF{print; exit}' "$ERRF")"
   git -C "$ROOT/$1" push -q origin "refs/remotes/origin/$own:refs/heads/$2" 2>"$ERRF" \
     || fail "$1: can't push the story's branch $2: $(awk 'NF{print; exit}' "$ERRF")"
 }
@@ -1170,13 +1172,13 @@ v_provision() {
       if [ -n "$STORY_BASE" ] && ! git -C "$ROOT/$repo" ls-remote --exit-code --heads origin "$base" >/dev/null 2>&1; then
         story_into_member "$repo" "$base"   # the story grows into this member: its branch, from the member's own base
       fi
-      git -C "$ROOT/$repo" fetch -q origin "$base" 2>"$ERRF" || fail "$repo: can't fetch origin/$base: $(awk 'NF{print; exit}' "$ERRF")"
+      fetch_again git -C "$ROOT/$repo" fetch -q origin "$base" 2>"$ERRF" || fail "$repo: can't fetch origin/$base: $(awk 'NF{print; exit}' "$ERRF")"
       git -C "$ROOT/$repo" switch -q -c "$OPT_BRANCH" "origin/$base" 2>"$ERRF" || fail "$repo: can't create $OPT_BRANCH: $(awk 'NF{print; exit}' "$ERRF")"
       git -C "$ROOT/$repo" push -q -u origin "$OPT_BRANCH" 2>"$ERRF" || fail "$repo: created $OPT_BRANCH, but the push failed: $(awk 'NF{print; exit}' "$ERRF")"
     fi
     if git -C "$ROOT/$repo" ls-remote --exit-code --heads origin "$OPT_BRANCH" >/dev/null 2>&1; then
       if ! on_branch "$ROOT/$repo"; then
-        git -C "$ROOT/$repo" fetch -q origin "$OPT_BRANCH" 2>/dev/null
+        fetch_again git -C "$ROOT/$repo" fetch -q origin "$OPT_BRANCH" 2>/dev/null
         if git -C "$ROOT/$repo" rev-parse -q --verify "refs/heads/$OPT_BRANCH" >/dev/null; then
           git -C "$ROOT/$repo" switch -q "$OPT_BRANCH" 2>"$ERRF"
         else
@@ -1205,7 +1207,7 @@ v_sync() {
   while IFS=$'\t' read -r repo slug base role; do
     [ -n "$repo" ] || continue
     on_branch "$ROOT/$repo" || continue
-    git -C "$ROOT/$repo" fetch -q origin "$base" 2>"$ERRF" || fail "$repo: can't fetch origin/$base: $(awk 'NF{print; exit}' "$ERRF")"
+    fetch_again git -C "$ROOT/$repo" fetch -q origin "$base" 2>"$ERRF" || fail "$repo: can't fetch origin/$base: $(awk 'NF{print; exit}' "$ERRF")"
     if ! git -C "$ROOT/$repo" merge -q --no-edit "origin/$base" >/dev/null 2>"$ERRF"; then
       files=$(git -C "$ROOT/$repo" diff --name-only --diff-filter=U | paste -sd' ' -)
       printf 'conflict=%s\nfiles=%s\nsynced=%s\n' "$repo" "${files:-$(awk 'NF{print; exit}' "$ERRF")}" "$synced"
@@ -1281,7 +1283,7 @@ v_open_prs() {
       # A member takes part when it has commits ahead of its base (it
       # gets a PR), or any PR already on the branch (merged ones land later).
       [ "$(git -C "$ROOT/$repo" rev-parse --show-toplevel 2>/dev/null)" = "$ROOT/$repo" ] || continue
-      git -C "$ROOT/$repo" fetch -q origin "$base" 2>/dev/null
+      fetch_again git -C "$ROOT/$repo" fetch -q origin "$base" 2>/dev/null
       ahead=$(git -C "$ROOT/$repo" rev-list --count "origin/$base..refs/heads/$OPT_BRANCH" 2>/dev/null || echo 0)
       if [ "${ahead:-0}" -gt 0 ]; then
         part=1; targets="$targets$repo	$slug	$base	$role
@@ -1300,7 +1302,7 @@ EOF
     root_row=$(printf '%s\n' "$set" | awk -F'\t' '$4 == "root"')
     if [ -z "$part" ]; then targets=$root_row
     else
-      git -C "$ROOT" fetch -q origin "$ROOT_BASE" 2>/dev/null
+      fetch_again git -C "$ROOT" fetch -q origin "$ROOT_BASE" 2>/dev/null
       ahead=$(git -C "$ROOT" rev-list --count "origin/$ROOT_BASE..refs/heads/$OPT_BRANCH" 2>/dev/null || echo 0)
       if [ "${ahead:-0}" -gt 0 ] || printf '%s\n' "$prsout" | awk -F'\t' 'NR > 1 && $1 == "." && $4 == "OPEN" { f = 1 } END { exit !f }'; then
         targets="$targets$root_row
@@ -1362,7 +1364,7 @@ deliver_one() {
     fail "$slug: the open PR #$pr from $OPT_BRANCH targets $(printf '%s\n' "$open" | cut -f3), not $base: retarget or close it, nothing of it pushed"
   fi
   if [ -n "$rsha" ] && [ "$rsha" != "$lsha" ]; then
-    git -C "$dir" fetch -q origin "+refs/heads/$OPT_BRANCH:refs/remotes/origin/$OPT_BRANCH" 2>"$ERRF" \
+    fetch_again git -C "$dir" fetch -q origin "+refs/heads/$OPT_BRANCH:refs/remotes/origin/$OPT_BRANCH" 2>"$ERRF" \
       || fail "$repo: can't fetch origin's $OPT_BRANCH: $(awk 'NF{print; exit}' "$ERRF")"
     if git -C "$dir" merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null; then how=""
     elif [ -n "$open" ]; then
@@ -1484,7 +1486,7 @@ v_deliver() {
   fi
   set=$(repo_set) || { printf '%s\n' "$set"; exit 2; }
   mem=$(members_of "$set")
-  git -C "$ROOT" fetch -q origin "+refs/heads/$ROOT_BASE:refs/remotes/origin/$ROOT_BASE" 2>"$ERRF" \
+  fetch_again git -C "$ROOT" fetch -q origin "+refs/heads/$ROOT_BASE:refs/remotes/origin/$ROOT_BASE" 2>"$ERRF" \
     || fail "can't fetch origin/$ROOT_BASE: $(awk 'NF{print; exit}' "$ERRF")"
   # What the branch changed is measured from where it left the base (the merge base), not the base's tip: a pointer
   # the base moved meanwhile isn't the branch's.
@@ -1510,7 +1512,7 @@ v_deliver() {
         base=$(branch_record_base "$ROOT/$repo" "$OPT_BRANCH") || { jst_branches "$ROOT/$repo"; fail "$repo: no base: $JST_BR_ERR, nor does its $OPT_BRANCH record one"; }
         row=$(printf '%s\t%s\t%s\t%s' "$repo" "$slug" "$base" "$role") ;;
       esac
-      git -C "$ROOT/$repo" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF" \
+      fetch_again git -C "$ROOT/$repo" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF" \
         || fail "$repo: can't fetch origin/$base: $(awk 'NF{print; exit}' "$ERRF")"
       # Its own <b> holds the commit: it takes part (pushed, its PR opened or kept), unless its base has it all.
       if ! git -C "$ROOT/$repo" merge-base --is-ancestor "refs/heads/$OPT_BRANCH" "refs/remotes/origin/$base" 2>/dev/null; then
@@ -1519,7 +1521,7 @@ v_deliver() {
         continue
       fi
     fi
-    git -C "$ROOT/$repo" fetch -q origin 2>"$ERRF" || fail "$repo: can't fetch its origin: $(awk 'NF{print; exit}' "$ERRF")"
+    fetch_again git -C "$ROOT/$repo" fetch -q origin 2>"$ERRF" || fail "$repo: can't fetch its origin: $(awk 'NF{print; exit}' "$ERRF")"
     held=$(git -C "$ROOT/$repo" for-each-ref --contains "$rec" --format='%(refname)' refs/remotes/origin 2>"$ERRF") \
       || fail "$repo: $OPT_BRANCH records $rec, which isn't here: nothing delivered"
     if [ -z "$held" ] && [ -z "$row" ]; then
@@ -1742,7 +1744,7 @@ v_cut() {
       [ "$(git -C "$ROOT/$a" rev-parse --show-toplevel 2>/dev/null)" = "$ROOT/$a" ] || fail "--add $a: not checked out here — cut the story from the main checkout"
     done
     sb="feature/$OPT_KEY-$(slugify "$summary")"
-    git -C "$ROOT" fetch -q origin "+refs/heads/$fbase:refs/remotes/origin/$fbase" 2>"$ERRF" || fail "can't fetch origin/$fbase: $(awk 'NF{print; exit}' "$ERRF")"
+    fetch_again git -C "$ROOT" fetch -q origin "+refs/heads/$fbase:refs/remotes/origin/$fbase" 2>"$ERRF" || fail "can't fetch origin/$fbase: $(awk 'NF{print; exit}' "$ERRF")"
     git -C "$ROOT" rev-parse -q --verify "refs/heads/$sb" >/dev/null || git -C "$ROOT" branch -q --no-track "$sb" "refs/remotes/origin/$fbase" 2>"$ERRF" \
       || fail "can't create $sb: $(awk 'NF{print; exit}' "$ERRF")"
     git -C "$ROOT" push -q -u origin "$sb" 2>"$ERRF" || fail "created $sb, but the push failed: $(awk 'NF{print; exit}' "$ERRF")"

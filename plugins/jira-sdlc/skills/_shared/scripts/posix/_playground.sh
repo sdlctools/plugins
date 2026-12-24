@@ -194,7 +194,7 @@ $mem
 EOF
 
   # The root: its branch from origin/<base>, never tracking it (nothing is pushed), its parentbranch the base.
-  $TMOUT_CMD git -C "$ROOT" fetch -q origin "+refs/heads/$ROOT_BASE:refs/remotes/origin/$ROOT_BASE" 2>"$ERRF" \
+  fetch_again $TMOUT_CMD git -C "$ROOT" fetch -q origin "+refs/heads/$ROOT_BASE:refs/remotes/origin/$ROOT_BASE" 2>"$ERRF" \
     || fail "can't fetch origin/$ROOT_BASE: $(first_err)"
   PG_MADE=1   # neither the worktree nor the branch existed (checked above): whatever add leaves behind is this run's
   git -C "$ROOT" worktree add -q --no-track -b "$PG_BRANCH" "$PG_WT" "refs/remotes/origin/$ROOT_BASE" 2>"$ERRF" \
@@ -209,7 +209,7 @@ EOF
       [ -n "$repo" ] || continue
       dir="$PG_WT/$repo"
       checked_out "$dir" || pg_fail "$repo isn't checked out in $PG_WT"
-      $TMOUT_CMD git -C "$dir" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF" \
+      fetch_again $TMOUT_CMD git -C "$dir" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF" \
         || pg_fail "$repo: can't fetch origin/$base: $(first_err)"
       git -C "$dir" switch -q --no-track -c "$PG_BRANCH" "refs/remotes/origin/$base" 2>"$ERRF" \
         || pg_fail "$repo: can't create $PG_BRANCH: $(first_err)"
@@ -243,7 +243,7 @@ diff_block() {
   branch=$(git -C "$dir" branch --show-current 2>"$ERRF") || { err "git branch failed: $(first_err)"; return 1; }
   printf 'branch=%s\nbase=%s\n' "${branch:-(detached)}" "$base"
   if [ -n "$OPT_FETCH" ]; then
-    $TMOUT_CMD git -C "$dir" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF" \
+    fetch_again $TMOUT_CMD git -C "$dir" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF" \
       || { err "can't fetch origin/$base: $(first_err)"; return 1; }
   fi
   git -C "$dir" rev-parse -q --verify "refs/remotes/origin/$base^{commit}" >/dev/null 2>"$ERRF" \

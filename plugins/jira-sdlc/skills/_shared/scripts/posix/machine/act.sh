@@ -31,6 +31,8 @@
 # yet), then `state=<the issue's state after it>`; error=<reason> and exit 1 when refused. It acts through git and
 # GitHub (the lander opens the landing PR and posts jsw/land), and in Jira only through the reconcile's status moves.
 
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # fetch_again
+
 # The machine's decide (JSW-103): answer.jq composes facts.jq's named facts, the ordered rules in rules/*.json and
 # eval.jq (jq modules, found next to it); land.sh reads it through the same variable.
 MACHINE_JQ="$SC_DIR/machine/answer.jq"
@@ -186,7 +188,7 @@ act_story_ff() {
     mb=$(git -C "$wt/$m" symbolic-ref -q --short HEAD 2>"$ERRF"); case $? in 0|1) ;; *) fail "the story's worktree $wt: $m can't be read: $(mc_err)" ;; esac
     if [ "$mb" = "$sb" ]; then
       onb="${onb:+$onb }$m"
-      $TMOUT_CMD git -C "$wt/$m" fetch -q origin "+refs/heads/$sb:refs/remotes/origin/$sb" 2>"$ERRF" \
+      fetch_again $TMOUT_CMD git -C "$wt/$m" fetch -q origin "+refs/heads/$sb:refs/remotes/origin/$sb" 2>"$ERRF" \
         || fail "the story's worktree $wt: $m can't fetch origin/$sb: $(mc_err)"
       mo=$(git -C "$wt/$m" rev-parse -q --verify "refs/remotes/origin/$sb^{commit}") || fail "$m: origin has no $sb"
       mh=$(git -C "$wt/$m" rev-parse -q --verify "HEAD^{commit}") || fail "the story's worktree $wt: $m can't be read"
