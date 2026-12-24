@@ -393,6 +393,14 @@ CHECK_MACHINE_ONLY=<part> bash scripts/check-machine.sh
 # declared names.
 bash scripts/check-machine.sh --sweep [<name>…]
 
+# a fetch that lost only a ref's lock to another fetch of the checkout is tried again (repos.sh's fetch_again, which every
+# fetch of repos.sh, _playground.sh and machine/ goes through: a new one outside it fails this), and repos.sh merge's
+# endings (backlog item 1018): merged once its set has merged, whatever fails after it (after=), and which PRs merged
+# when only some did, never "nothing done". Real git for the fetches (a hook moves the ref mid-fetch), the real v_merge
+# with its reads, locks, lander and GitHub played. Scratch repositories, about 15 s. Run it after touching a fetch or
+# machine/merge.sh. No CI job runs it yet.
+bash scripts/check-landing-ends.sh
+
 # the generic release workflows (JSW-141; the stack plugin's since JSW-143): release.sh
 # (plugins/stack/skills/_shared/release/) on scratch repos: the next version, the branch-name parser (release/X.Y.Z,
 # the old release/sprint-X.Y.Z, hotfix/*), latest-tag, a workspace's members pinned at their releases (a tag that
