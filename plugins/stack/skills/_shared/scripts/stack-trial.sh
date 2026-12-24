@@ -95,19 +95,24 @@ CHECKOUT=$RUN_DIR/checkout HOME_DIR=$RUN_DIR/home LOGS=$RUN_DIR/home/logs
 
 n_free() {  # <N> → 0 when nothing holds N
   local n=$1 first last
-  [ -e "$(stack_home "$n")/owner" ] && return 1
+  [ -s "$(stack_home "$n")/owner" ] && return 1   # an empty one is a crash's: free (n_claim)
   [ -n "$(docker_named "$PREFIX-i$n")" ] && return 1
   read -r first last < <(stack_ports "$n") || true
   [ -z "${first:-}" ] || [ -z "$(ports_busy "$first" "$last")" ]
 }
-# n_claim <N>: record N as the trial's in its usual home (an owner file naming the trial's checkout, created
-# exclusively), though the trial's stack keeps its files in the trial's own home: so a trial started meanwhile, or any
+# n_claim <N>: record N as the trial's in its usual home (an owner file naming the trial's checkout, linked in whole:
+# of two callers, one gets N; one left empty is taken by a line added to it, the first line being the owner), though the trial's stack keeps its files in the trial's own home: so a trial started meanwhile, or any
 # other caller, sees N in use. Released when the trial ends (CLAIMED); one killed outright leaves an orphan, which
 # ./stack teardown --instance N from the main checkout removes.
 CLAIMED=""
 n_claim() {
-  local home; home=$(stack_home "$1")
-  mkdir -p "$home" 2>/dev/null && ( set -C; printf '%s\n' "$CHECKOUT" > "$home/owner" ) 2>/dev/null || return 1
+  local home f; home=$(stack_home "$1") f=$RUN_DIR/owner
+  mkdir -p "$home" 2>/dev/null && printf '%s\n' "$CHECKOUT" > "$f" || return 1
+  if ! ln "$f" "$home/owner" 2>/dev/null; then
+    [ -s "$home/owner" ] || sleep 0.5   # an older ./stack's take in flight writes it now
+    [ ! -s "$home/owner" ] && cat "$f" >> "$home/owner" && [ "$(head -1 "$home/owner")" = "$CHECKOUT" ] || return 1
+  fi 2>/dev/null
+  rm -f "$f"
   CLAIMED=$1
 }
 release_claim() {

@@ -7,12 +7,13 @@
 #                                      until it answers; an instance ends with {"instance": N, "urls": {…}} on stdout
 #   ./stack stop      [--instance N|auto]   stop the dev server (files stay)
 #   ./stack teardown  --instance N|auto     remove what instance N made (its logs stay) and free N; refuses while the
-#                                      dev server runs. stop and teardown also run in the main checkout, for an
-#                                      orphan's N (its checkout gone), never for another existing checkout's
+#                                      dev server runs. stop and teardown also take an orphan's N (its checkout
+#                                      gone), from anywhere, the main checkout too; never another existing checkout's
 #   ./stack status    [--instance N|auto]   its first line names the instance, then whether it runs and answers
 #   ./stack bootstrap [--instance N|auto [--kind issue|job]]  prepare the checkout (node_modules, ignored files) only;
 #                                      an instance first records N as this checkout's (its owner file)
 #
+# Without --instance: the main checkout's app, from the main checkout only (a worktree is refused, exit 2).
 # --instance auto: the N this checkout holds; in one that holds none, start and bootstrap take the lowest free N of
 # --kind's range (ISSUE_RANGE, JOB_RANGE) and record it. Stack contract 4: ./stack hands out its own numbers.
 #
@@ -96,6 +97,7 @@ if [ -n "$INSTANCE" ]; then
   WEB_PORT=$((PORT_BASE + (INSTANCE - 1) * PORTS_PER_INSTANCE))
 else
   [ "$VERB" != teardown ] || refuse "teardown is for an instance (--instance N|auto); the main checkout keeps its files"
+  main_checkout_only "$VERB"
   HOME_DIR=$HERE/.stack
   MAIN=$HERE
   WEB_PORT=$MAIN_WEB_PORT
@@ -156,12 +158,12 @@ refuse_while_running() {
 # N is freed last: the owner file goes after everything else.
 remove_home() { rm -rf -- "$RUN"; rm -f -- "$HOME_DIR/owner"; log "teardown: done, instance $INSTANCE is free (logs kept in $LOGS)"; }
 
-# Another existing checkout's N is never torn down from here; an orphan's (its checkout gone) is, from anywhere.
+# Another existing checkout's N is never stopped or torn down from here; an orphan's (its checkout gone) is, from anywhere.
 refuse_others() {
   local owner
   owner=$(head -1 "$HOME_DIR/owner" 2>/dev/null || true)
   if [ -n "$owner" ] && [ -d "$owner" ] && [ "$(readlink -f "$owner")" != "$(this_checkout "$HERE")" ]; then
-    refuse "instance $INSTANCE is $owner's (its owner file): tear it down there"
+    refuse "instance $INSTANCE is $owner's (its owner file): run ./stack $VERB there"
   fi
 }
 
@@ -204,7 +206,7 @@ case $VERB in
     [ -z "$INSTANCE" ] || printf '{"instance": %s, "urls": {"web app": "http://127.0.0.1:%s"}}\n' "$INSTANCE" "$WEB_PORT"
     ;;
   stop)
-    [ -z "$IN_MAIN" ] || refuse_others
+    [ -z "$INSTANCE" ] || refuse_others
     step "Stop the dev server" stop_svc web
     ;;
   teardown)
