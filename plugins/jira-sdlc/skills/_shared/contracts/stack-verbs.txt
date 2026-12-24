@@ -1,7 +1,7 @@
 # contract: stack-verbs
 # kind: marker
 # source: plugins/stack/skills/_shared/contract.md
-# parser: core/instances.py (read_instance, parse_status_instance), core/instance_ops.py (STEP_FAILED_RE, failed_step, parse_urls, parse_start_instance)
+# parser: core/instances.py (read_instance, parse_status_instance), core/instance_ops.py (STEP_FAILED_RE, failed_step, not_done, parse_urls, parse_start_instance)
 # literal: `::step-failed::<name> (exit <code>)`
 # literal: `{"instance": N, "urls": {"<label>": "<url>", …}}`
 # literal: refuses (exit 3) while a service still runs
@@ -19,7 +19,8 @@
 # start whose N is another checkout's), and `./stack status --instance N|auto`: its exit code (0 = every service
 # answers, 1 not, 2 refused) and its first line, `instance: N` (what follows N is the stack's, e.g. `(owner: <path>)`),
 # `instance: main`, or `instance: none` (exit 1: the checkout holds no N). The last `::step-failed::<step> (exit N)`
-# line names the step a failed op stopped at; a start's last `{"instance": N, "urls": {…}}` line its N and its URLs.
+# line names the step a failed op stopped at, and that step's own `NOT DONE: <what>: <recipe>` lines (the stack plugin's
+# host.md) say why and what to do; a start's last `{"instance": N, "urls": {…}}` line its N and its URLs.
 
 === urls reads=urls
 ::step::Wait for the services
@@ -28,6 +29,13 @@
 === step-failed reads=migrate
 ::step::migrate
 ::step-failed::migrate (exit 3)
+
+=== not-done reads=database
+::step::Check the host
+NOT DONE: a notice of a step that went on
+::step::Copy the databases from the main checkout
+NOT DONE: the main checkout's database isn't running: start it there, then start again
+::step-failed::Copy the databases from the main checkout (exit 1)
 
 === status-instance reads=69
 instance: 69 (owner: /home/u/proj-worktrees/worktree-JSW-133)
