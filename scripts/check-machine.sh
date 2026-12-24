@@ -165,7 +165,7 @@ is "validator.yml: the machine-part matrix runs the declared parts ($PART_NAMES)
   "$(sed -n 's/^ *- {part: \([a-z-]*\)}.*/\1/p' "$ROOT/.github/workflows/validator.yml" | sort | paste -sd' ' -)" \
   "$(printf '%s\n' $PART_NAMES | sort | paste -sd' ' -)"
 echo "1. bash 3.2: the machine's scripts use nothing bash 4 added"
-MACHINE_SCRIPTS="$P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/machine/land.sh $P/machine/refresh.sh $P/machine/qa.sh $P/machine/merge.sh $P/user.sh $P/ask_rule.sh $P/jira.sh $ROOT/scripts/check-machine.sh $ROOT/scripts/gen-machine-tables.sh"
+MACHINE_SCRIPTS="$P/machine/fetch.sh $P/machine/collect.sh $P/machine/act.sh $P/machine/lock.sh $P/machine/land.sh $P/machine/refresh.sh $P/machine/qa.sh $P/machine/merge.sh $P/user.sh $P/ask_rule.sh $P/jira.sh $ROOT/scripts/check-machine.sh $ROOT/scripts/gen-machine-tables.sh"
 for f in $MACHINE_SCRIPTS; do
   # …and one bash 3.2 trap: an empty "$(…)" inside ${…:+…} is dropped there, not passed as "" (JSW-89)
   bad=$(grep -nE 'declare -A|local -A|mapfile|readarray|\$\{[A-Za-z_]+(,,|\^\^|,|\^)\}|\|&|&>>|coproc|local -n|declare -n|\$\{[A-Za-z_]+@[QEPAa]\}|;;&|\$\{[A-Za-z_0-9]+:\+[^}]*"\$\(' "$f" | grep -v '^[0-9]*:[[:space:]]*#' | grep -v 'grep -nE')
@@ -314,7 +314,9 @@ printf '#!/bin/sh\nexec python3 %s curl "$@"\n' "$FAKES" > "$BIN/curl"
 # git, logging each fetch (the reads a story costs), then the real one. A read that fails must never read as an answer
 # (JSW-104), so calls can be made to fail as git does (128, a fatal line): FAKE_GIT_FAIL, a glob over " <args> ", fails
 # those it matches; FAKE_GIT_NTH=<n> fails the nth call, counted in $FAKE_GIT_DIR/n (each call traced to
-# $FAKE_GIT_DIR/trace, and $FAKE_GIT_DIR/failed written when one was failed).
+# $FAKE_GIT_DIR/trace, and $FAKE_GIT_DIR/failed written when one was failed). FAKE_GIT_MERGED=<n> fails the fetches made
+# once "GitHub" has merged n PRs (item 1018: the read after a merge), the first FAKE_GIT_TIMES of them (unset: every one),
+# saying FAKE_GIT_SAYS.
 REALGIT=$(command -v git)
 cat > "$BIN/git" <<GIT
 #!/bin/sh
@@ -324,6 +326,12 @@ if [ -n "\${FAKE_GIT_NTH:-}" ] && [ "\$1" != --git-dir ]; then   # not the fakes
   n=\$(( \$(cat "\$FAKE_GIT_DIR/n" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "\$FAKE_GIT_DIR/n"; echo "\$n \$*" >> "\$FAKE_GIT_DIR/trace"
   [ "\$n" = "\$FAKE_GIT_NTH" ] && { echo "\$n \$*" > "\$FAKE_GIT_DIR/failed"; echo "fatal: injected" >&2; exit 128; }
 fi
+[ -n "\${FAKE_GIT_MERGED:-}" ] && case " \$* " in *" fetch "*)
+  n=\$(python3 -c "import json; print(len(json.load(open('\$FAKE_STATE/gh.json')).get('merges', [])))")
+  t=\$(cat "\$FAKE_STATE/fetch-failed" 2>/dev/null || echo 0)
+  [ "\$n" -ge "\$FAKE_GIT_MERGED" ] && [ "\$t" -lt "\${FAKE_GIT_TIMES:-999}" ] && {
+    echo \$((t + 1)) > "\$FAKE_STATE/fetch-failed"; echo "\${FAKE_GIT_SAYS:-fatal: injected}" >&2; exit 1; } ;;
+esac
 exec $REALGIT "\$@"
 GIT
 # date: FAKE_NOW=<epoch> stops the clock the lock reads (`date +%s`), so a read sweep over a refusal that names a lock's
@@ -1138,6 +1146,43 @@ ctl run acme/parent "$L5" ci.yml completed success; ctl entry 12 XX-5 merge poli
 is "  …merged again once it passes: the landing PR merges, nothing landed by this call" \
   "$(field "$out" exit) $(field "$out" state) $(field "$out" landed) $(merges)" "0 merged - acme/app#11 acme/parent#4"
 setenv JST_CI_REQUIRED ""
+
+# --- item 1018: a read that fails once PRs have merged never makes the answer "nothing done": the set merged is merged,
+# exit 0, after= what failed; a part of it merged is named (check-landing-ends.sh has the endings no fetch reaches) -----
+LOCKSAYS="error: cannot lock ref 'refs/remotes/origin/development': is at 2185bcd9 but expected 7df7346f"
+nfailed() { cat "$FAKE_STATE/fetch-failed" 2>/dev/null || echo 0; }
+mkmerge() { mkworld "$1"; ctl issue XX-5 Task "The fix"; B5=feature/XX-5-the-fix
+            push_change parent "$B5" fix.txt fix >/dev/null; ctl pr acme/parent 31 "$B5" development; okd "$(tip parent "$B5")"
+            ctl jstatus XX-5 "In Review"; ctl entry 7 XX-5 merge user s7; }
+mkmerge j5f
+out=$(FAKE_GIT_MERGED=1 FAKE_GIT_TIMES=1 FAKE_GIT_SAYS="$LOCKSAYS" la 7 s7 merge XX-5 --role reviewer)
+is "14. item 1018: the fetch after the last merge lost a ref's lock once: fetched again, merged, nothing to tell" \
+  "$(nfailed) $(field "$out" state) $(field "$out" exit) $(printf '%s\n' "$out" | grep -c '^after=\|^error=') $(printf '%s\n' "$out" | grep -c '^notice=XX-5 ready-for-done') $(merges)" \
+  "1 merged 0 0 1 acme/parent#31"
+mkmerge j5g
+out=$(FAKE_GIT_MERGED=1 FAKE_GIT_TIMES=1 la 7 s7 merge XX-5 --role reviewer)
+is "  …it failed for real, once: not fetched again, merged all the same, advance's own read complete" \
+  "$(nfailed) $(field "$out" state) $(field "$out" exit) $(printf '%s\n' "$out" | grep -c '^after=\|^error=') $(printf '%s\n' "$out" | grep -c '^notice=XX-5 ready-for-done') $(merges)" \
+  "1 merged 0 0 1 acme/parent#31"
+mkmerge j5h
+out=$(FAKE_GIT_MERGED=1 la 7 s7 merge XX-5 --role reviewer)
+is "  …every fetch after it failed: merged, exit 0, after= saying what failed, never error=" \
+  "$(field "$out" state) $(field "$out" exit) $(printf '%s\n' "$out" | grep -c '^after=') $(printf '%s\n' "$out" | grep -c '^error=\|nothing done') $(merges)" \
+  "merged 0 1 0 acme/parent#31"
+contract_is repos-merge merge-after-failed "$(printf '%s\n' "$out" | grep -v '^repos:' | sed "s/$(merge_of acme/parent 31)/89abcdef0123/")"
+out=$(us "$MAIN" merge XX-5)
+is "  …run again: merged already, nothing merged twice" "$(field "$out" state) $(field "$out" exit) $(merges)" "merged 0 acme/parent#31"
+mkworld j5i app; ctl issue XX-5 Task "The fix"; B5=feature/XX-5-the-fix
+push_change app "$B5" fix5.txt fix >/dev/null; ctl pr acme/app 11 "$B5" development; okd "$(tip app "$B5")"
+push_change parent "$B5" root5.txt r >/dev/null; ctl pr acme/parent 4 "$B5" development; okd "$(tip parent "$B5")"
+ctl entry 13 XX-5 merge policy s13; out=$(FAKE_GIT_MERGED=1 la 13 s13 merge XX-5 --role reviewer)
+is "14. item 1018: the member merged, the read after it failed: exit 4, the member's PR named as merged, the landing PR open" \
+  "$(field "$out" exit) $(field "$out" merged | cut -d' ' -f1,2) $(field "$out" error | grep -c 'acme/app#11 merged') $(printf '%s\n' "$out" | grep -c 'nothing done') $(pr_state acme/parent 4)" \
+  "4 app acme/app#11 1 0 OPEN"
+contract_is repos-merge merge-partly-unknown "$(printf '%s\n' "$out" | grep -v '^repos:' | sed "s/$(merge_of acme/app 11)/0123456789ab/")"
+ctl entry 14 XX-5 merge policy s14; out=$(la 14 s14 merge XX-5 --role reviewer)
+is "  …run again: only the rest, the lander and the landing PR" \
+  "$(field "$out" exit) $(field "$out" state) $(field "$out" merged | cut -d' ' -f2) $(merges)" "0 merged acme/parent#4 acme/app#11 acme/parent#4"
 
 # --- 251: the hold in a single repo, taken and released by user.sh land as the lander does (both layouts) ---------------
 QWT=""; mkworld j6; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SB=feature/XX-40-the-story

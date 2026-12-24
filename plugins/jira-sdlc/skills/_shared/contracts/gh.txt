@@ -1,7 +1,7 @@
 # contract: gh
 # kind: script
 # source: skills/_shared/scripts/posix/gh.sh
-# parser: core/landing.py (_ci_rows, _checks, _view, base_tips), core/merge_policy.py (ci_refusal), core/records.py (read_status)
+# parser: core/landing.py (_ci_rows, _checks, _view, base_tips, merged_at), core/merge_policy.py (ci_refusal), core/records.py (read_status)
 # checked-by: scripts/check-contracts.sh
 # what: every GitHub call the app makes goes through gh.sh, with the project's GITHUB_PAT_TOKEN per request (JST-331;
 # never a `gh auth login`); gh's own answer passes through unchanged, stdout and exit code. Before a merge (JSW-28):
@@ -14,7 +14,9 @@
 # `gh.sh pr view <N> -R <slug> --json files,…,headRefOid`: sensitive paths (.jst/, stack, stack.d/,
 # .github/workflows/) among files, the size as GitHub shows it, fewer files than changedFiles said; headRefOid is the
 # commit whose CI is read. `gh.sh api repos/<slug>/branches/<base> --jq .commit.sha`: a landed PR's base tip, other
-# worktrees whose branch lacks it are behind. `gh.sh pr merge <N> -R <slug> --merge [--match-head-commit <sha>]`
+# worktrees whose branch lacks it are behind. `gh.sh api repos/<slug>/pulls/<N> --jq .merged_at`: when a PR merged
+# (JSW-163; null: it hasn't), read when a landing's merge call ended without saying what it merged: a PR merged before
+# that call isn't the landing's. `gh.sh pr merge <N> -R <slug> --merge [--match-head-commit <sha>]`
 # (JSW-21, JSW-33): merges with a merge commit, pinned to the head the approval's run ended on; non-zero exit = the
 # landing stops, stderr's first line its reason. Only with JSW_LANDING=<landing id> set for that subprocess (JSW-44):
 # without it gh.sh refuses pr merge (exit 5, before gh runs), so only the landing queue merges. A merge by policy's
@@ -40,6 +42,10 @@ exit=0
 
 === base-tip
 89abcdef0123456789abcdef0123456789abcdef
+exit=0
+
+=== pr-merged-at
+2026-12-24T16:02:11Z
 exit=0
 
 === review-status

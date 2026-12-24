@@ -40,6 +40,8 @@
 # contract: record-qa (contracts/record-qa.txt): record qa posts it; read back by the machine (facts.jq qa_of) and by jira-sdlc-web core/machine.py (parse_record).
 # contract: story-findings (contracts/story-findings.txt): record finding, dismiss and fixes write its lines; read by facts.jq (findings_of) and by jira-sdlc-web core/machine.py (parse_finding).
 
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # fetch_again
+
 QD="" QS="" QK="" QC_ID=""
 
 # qa_read <KEY> — collect and decide; QD the decision, QS the story's read, QK the story's key. An unknown read ends the
@@ -96,7 +98,7 @@ qr_read() {
   out=$($TMOUT_CMD git -C "$ROOT" ls-remote origin "$ref" 2>"$ERRF") || return 4
   QR_OLD=$(printf '%s\n' "$out" | awk '{ print $1; exit }'); QR_LINES=""
   [ -n "$QR_OLD" ] || return 0
-  $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" || return 4
+  fetch_again $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" || return 4
   QR_LINES=$(git -C "$ROOT" log -1 --format=%B "$QR_OLD" 2>"$ERRF") || return 4
   QR_LINES=$(printf '%s\n' "$QR_LINES" | grep -E '^(result|round|again)='; true)
 }
