@@ -48,6 +48,22 @@ landed=89abcdef0123
 error=XX-5: acme/parent#4's CI is still running on 89abcdef0123: merge again once it passes (user.sh merge XX-5)
 exit=1
 
+=== merge-after-failed
+entry=7 user
+key=XX-5
+merged=. acme/parent#31 89abcdef0123
+landed=-
+after=advance XX-5 answered exit 4 (fetch failed: fatal: injected: read again (an unknown read changes nothing)): repos.sh advance XX-5
+state=merged
+exit=0
+
+=== merge-partly-unknown
+entry=13 policy
+key=XX-5
+merged=app acme/app#11 0123456789ab
+error=fetch failed: fatal: injected: acme/app#11 merged, the rest of the set isn't known: run it again
+exit=4
+
 === merge-held
 entry=9 policy
 key=XX-6
