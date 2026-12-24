@@ -32,6 +32,8 @@
 # branch, once no run holds its worktree) and R4 (the story, before QA); land (machine/land.sh) at R5, never advance;
 # the executor's step 2 at R3.
 
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # fetch_again
+
 RV_WHY=""
 # rv_check <dir> <commit> <base-ref> — is <commit> a verified clean refresh? 0 yes: two parents, the second on
 # <base-ref>, its tree git's merge of the two, except member pointers each set to the commit that contains both sides

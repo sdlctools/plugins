@@ -15,6 +15,8 @@
 #
 # Requires git and nothing else. bash 3.2-safe.
 
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # fetch_again
+
 MLOCK_HELD="" MLOCK_SHA="" MLOCK_MORE=""   # the first lock taken, its commit; MLOCK_MORE: "<name> <sha>" lines after it
 
 mlock_now() { date +%s; }

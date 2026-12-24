@@ -28,6 +28,8 @@
 #       why, only on a complete read), 4 unknown (a read that failed or came back partial, a fetch that failed, or one
 #       GitHub hasn't filled yet: read again).
 
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # fetch_again
+
 LAND_ROUNDS=3
 
 # --- the rule's local half: a commit's shape --------------------------------------------------------------------

@@ -35,6 +35,8 @@
 #
 # Requires: git ≥ 2.38 (merge-tree --write-tree), jq. bash 3.2-safe (no declare -A, no mapfile).
 
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # fetch_again
+
 MC_KEYRE='[A-Za-z][A-Za-z0-9]*-[0-9]+'
 MC_FIELDS='summary,issuetype,status,parent,issuelinks'
 

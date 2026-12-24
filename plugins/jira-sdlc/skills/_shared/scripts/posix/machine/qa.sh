@@ -40,6 +40,8 @@
 # contract: record-qa (contracts/record-qa.txt): record qa posts it; read back by the machine (facts.jq qa_of) and by jira-sdlc-web core/machine.py (parse_record).
 # contract: story-findings (contracts/story-findings.txt): record finding, dismiss and fixes write its lines; read by facts.jq (findings_of) and by jira-sdlc-web core/machine.py (parse_finding).
 
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # fetch_again
+
 QD="" QS="" QK="" QC_ID=""
 
 # qa_read <KEY> — collect and decide; QD the decision, QS the story's read, QK the story's key. An unknown read ends the

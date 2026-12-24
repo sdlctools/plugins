@@ -2,11 +2,12 @@
 # check-landing-ends.sh — a fetch that lost only a ref's lock is tried again, and a merge never says "nothing done" once
 # something merged (backlog item 1018: a landing whose PRs had all merged ended "not merged: … nothing done").
 #
-#   1. fetch_again (repos.sh) on real git: a fetch whose ref another fetch moved between its read and its write. Made to
+#   1. fetch_again (machine/fetch.sh) on real git: a fetch whose ref another fetch moved between its read and its write. Made to
 #      happen every time by a reference-transaction hook of the scratch checkout, which runs the other fetch right before
 #      the ref is locked. Then `repos.sh diff --fetch`, a real verb, through the same hook. A lock that stays held, a name in
 #      the way and an origin that is gone still fail, with git's own words.
-#   2. Every fetch of repos.sh and its machine/ files goes through fetch_again.
+#   2. Every fetch of repos.sh and its machine/ files goes through fetch_again, defined once, and each machine/ file that
+#      fetches has it when it is sourced alone.
 #   3. merge.sh's endings: the real v_merge, with the reads it takes (collect.sh's), the locks, the lander and GitHub
 #      played by this script, one step list per case.
 #
@@ -66,9 +67,7 @@ case "$rc:$said" in
   *) no "git alone: the hook makes a fetch lose its lock" "exit $rc: $said" ;;
 esac
 
-# fetch_again as repos.sh defines it
-src=$(awk '/^FETCH_TRIES=/ { on = 1 } on { print } on && /^fetch_lost_lock\(\)/ { last = 1 } last && /^}/ { exit }' "$POSIX/repos.sh")
-if [ -n "$src" ]; then eval "$src"; else fetch_again() { "$@"; }; no "repos.sh has fetch_again"; fi
+. "$POSIX/machine/fetch.sh"   # fetch_again
 sleep() { :; }   # the wait between two tries: not here
 moved again; lose once
 said=$(fetch_again git -C "$LAB/c" fetch -q origin 2>&1); rc=$?
@@ -108,6 +107,12 @@ echo "2. every fetch through it"
 left=$(grep -nE 'git (-C "[^"]+" )?fetch ' "$POSIX/repos.sh" "$POSIX/_playground.sh" "$POSIX"/machine/*.sh "$POSIX"/strategies/*.sh \
        | grep -vE '^[^:]+:[0-9]+: *#' | grep -v 'fetch_again ')
 is "no git fetch of repos.sh or its files outside fetch_again" "$left" ""
+is "fetch_again is defined once" "$(cd "$POSIX" && grep -rlE '^ *fetch_again\(\)' .)" "./machine/fetch.sh"
+alone=""
+for f in $(grep -l 'fetch_again ' "$POSIX"/machine/*.sh); do
+  bash -c 'unset -f fetch_again; SC_DIR=$2; . "$1"; command -v fetch_again >/dev/null' _ "$f" "$POSIX" 2>/dev/null || alone="$alone ${f##*/}"
+done
+is "each machine/ file that fetches has fetch_again when sourced alone" "$alone" ""
 
 echo "3. merge.sh's endings"
 # What v_merge calls, played: S is the case's folder. S/reads: one line per read, "<state> <repo:slug#n,…>" (the open
