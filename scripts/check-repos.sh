@@ -1316,8 +1316,9 @@ set -u
 if [ "${1:-}" = start ]; then
   [ "${2:-}" = --instance ] || exit 2
   echo "start: instance=$3 in $(basename "$PWD")" >&2
+  [ -z "${FAKE_START_FAIL:-}" ] || echo "NOT DONE: an earlier step's, not why this one failed" >&2
   echo "::step::Start the services" >&2
-  [ -z "${FAKE_START_FAIL:-}" ] || { echo "start: failing on purpose" >&2; echo "::step-failed::Start the services (exit 1)" >&2; exit 1; }
+  [ -z "${FAKE_START_FAIL:-}" ] || { echo "start: failing on purpose" >&2; echo "NOT DONE: the main checkout's database isn't running: start it there, then start again" >&2; echo "::step-failed::Start the services (exit 1)" >&2; exit 1; }
   printf '{"instance": %s, "urls": {"web app": "http://i%s.localhost:1"}}\n' "$3" "$3"; exit 0
 fi
 [ "${1:-}" = clone ] || exit 2

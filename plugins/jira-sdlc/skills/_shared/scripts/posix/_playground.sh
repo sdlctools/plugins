@@ -78,6 +78,16 @@ EOF
     || { PG_REASON="ensure_local_env in $PG_WT: $(printf '%s\n' "$out" | awk 'NF{print; exit}')"; return 1; }
 }
 
+# pg_why <log> <what failed> — a reason=: what failed at which step, then the step's own words for it, its NOT DONE: lines
+# (what is missing and how to put it right) on one line; a step that printed none: that the output says why.
+pg_why() {
+  local step why
+  step=$(sed -n 's/^::step-failed::\(.*\) (exit [0-9]*)$/\1/p' "$1" | tail -1)
+  why=$(awk '/^::step::/ { n = 0; next } /^[ \t]*NOT DONE:/ { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); said[++n] = $0 }
+             END { for (i = 1; i <= n; i++) printf "%s%s", (i > 1 ? "; " : ""), said[i] }' "$1")
+  printf '%s%s: %s' "$2" "${step:+ at \"$step\"}" "${why:-its output says why}"
+}
+
 v_playground() {
   local name="$OPT_KEY" set mem repo slug base role dir url wtdir rc out key inst="-" boot=absent urls="-" reason=""
   local members="" root_url sm m_url ilog line
@@ -112,10 +122,11 @@ v_playground() {
       key=$(sed -n 's/^refused: //p' "$ilog" | tail -1); rm -f "$ilog"
       fail "./stack clone $([ "$rc" = 2 ] && echo refused || echo "exited $rc"), nothing made: ${key:-no reason given}"
     fi
-    key=$(sed -n 's/^::step-failed::\(.*\) (exit [0-9]*)$/\1/p' "$ilog" | tail -1); rm -f "$ilog"
+    [ "$rc" = 0 ] || reason=$(pg_why "$ilog" "./stack clone failed")
+    rm -f "$ilog"
     PG_WT=$(printf '%s' "$line" | jq -r '.playground.path') && inst=$(printf '%s' "$line" | jq -r '.playground.instance') \
       || fail "./stack clone's line isn't its contract's: $line"
-    if [ "$rc" != 0 ]; then boot=skipped; reason="./stack clone failed${key:+ at \"$key\"} (its output is above, on stderr)"; fi
+    [ "$rc" = 0 ] || boot=skipped
     members=$(printf '%s\n' "$mem" | awk -F'\t' 'NF && $1 != "" {print $1}' | paste -sd' ' -)
     # jira-sdlc's part. The worktree stands from here on: a failure is "made, not ready" (exit 3, Discard removes it),
     # never error= ("nothing made").
@@ -127,9 +138,8 @@ v_playground() {
       ( cd "$PG_WT" && ./stack start --instance "$inst" ) > "$ilog" 2>&1 < /dev/null; rc=$?
       cat "$ilog" >&2
       out=$(grep -E '^\{"instance":' "$ilog" | tail -1); [ -z "$out" ] || urls=$out
-      key=$(sed -n 's/^::step-failed::\(.*\) (exit [0-9]*)$/\1/p' "$ilog" | tail -1)
+      if [ "$rc" -eq 0 ]; then boot=ok; else boot=failed; reason=$(pg_why "$ilog" "./stack start --instance $inst exited $rc"); fi
       rm -f "$ilog"
-      if [ "$rc" -eq 0 ]; then boot=ok; else boot=failed; reason="./stack start --instance $inst exited $rc${key:+ at \"$key\"} (its output is above, on stderr)"; fi
     fi
   else
     pg_make "$wtdir" "$mem"; members=$PG_MEMBERS
@@ -144,8 +154,8 @@ v_playground() {
         bash .jst/bootstrap.sh ) > "$ilog" 2>&1 < /dev/null; rc=$?
     cat "$ilog" >&2
     out=$(grep -E '^\{"urls":' "$ilog" | tail -1); [ -z "$out" ] || urls=$out
+    if [ "$rc" -eq 0 ]; then boot=ok; else boot=failed; reason=$(pg_why "$ilog" "the bootstrap exited $rc"); fi
     rm -f "$ilog"
-    if [ "$rc" -eq 0 ]; then boot=ok; else boot=failed; reason="the bootstrap exited $rc (its output is above, on stderr)"; fi
   fi
   printf 'playground=%s\nbranch=%s\nbase=%s\nworktree=%s\nmembers=%s\ninstance=%s\nbootstrap=%s\nurls=%s\n' \
     "$name" "$PG_BRANCH" "$ROOT_BASE" "$PG_WT" "$members" "$inst" "$boot" "$urls"
