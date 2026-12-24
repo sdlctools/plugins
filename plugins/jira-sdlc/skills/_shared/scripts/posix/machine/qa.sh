@@ -96,7 +96,7 @@ qr_read() {
   out=$($TMOUT_CMD git -C "$ROOT" ls-remote origin "$ref" 2>"$ERRF") || return 4
   QR_OLD=$(printf '%s\n' "$out" | awk '{ print $1; exit }'); QR_LINES=""
   [ -n "$QR_OLD" ] || return 0
-  $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" || return 4
+  fetch_again $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" || return 4
   QR_LINES=$(git -C "$ROOT" log -1 --format=%B "$QR_OLD" 2>"$ERRF") || return 4
   QR_LINES=$(printf '%s\n' "$QR_LINES" | grep -E '^(result|round|again)='; true)
 }

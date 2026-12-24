@@ -109,7 +109,7 @@ rv_contains() {
   [ "$2" = "$3" ] && return 0
   miss=$(missing_of "$1" "$2" "$3") || return 2
   if [ "$miss" != 0 ]; then
-    $TMOUT_CMD git -C "$1" fetch -q origin 2>/dev/null || return 2
+    fetch_again $TMOUT_CMD git -C "$1" fetch -q origin 2>/dev/null || return 2
     miss=$(missing_of "$1" "$2" "$3") || return 2
     [ "$miss" = 0 ] || return 1
   fi
@@ -257,7 +257,7 @@ rc_add() {
   old=$(printf '%s\n' "$old" | awk '{ print $1; exit }')
   lines=""
   if [ -n "$old" ]; then
-    $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" || return 4
+    fetch_again $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" || return 4
     lines=$(git -C "$ROOT" log -1 --format=%B "$old" 2>"$ERRF") || return 4
     lines=$(printf '%s\n' "$lines" | grep -E '^(creating|created)=')
   fi
@@ -289,7 +289,7 @@ mc_keyed_create() {
   email=$(bash "$SC_DIR/get_assignee_email.sh" 2>"$ERRF") && [ -n "$email" ] \
     || { MK_REASON="the executor's account to assign $summary to can't be resolved ($(mc_err)): nothing created"; return 1; }
   ref="refs/jsw/created/$sk"
-  $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" \
+  fetch_again $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" \
     || { git -C "$ROOT" ls-remote --exit-code origin "$ref" >/dev/null 2>&1; [ $? -eq 2 ] || { MK_REASON="the record of its creates can't be read: $(mc_err)"; return 4; }; }
   lines=$(rc_lines "$sk") || { MK_REASON="the record of its creates can't be read"; return 4; }
   seen=$(jq -r '[.jira.issues[].key] | join(" ")' "$MC_DIR/facts.json") || { MK_REASON="no facts to read (a bug)"; return 1; }

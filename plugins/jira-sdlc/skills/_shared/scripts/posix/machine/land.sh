@@ -52,7 +52,7 @@ land_shape_contains() {
   local rc miss
   miss=$(land_missing "$1" "$2" "$3") || { LS_ERR="$1: git can't tell whether ${2:0:12} and ${3:0:12} are here: $(mc_err)"; return 2; }
   if [ "$miss" != 0 ]; then
-    $TMOUT_CMD git -C "$ROOT/$1" fetch -q origin 2>/dev/null \
+    fetch_again $TMOUT_CMD git -C "$ROOT/$1" fetch -q origin 2>/dev/null \
       || { LS_ERR="$1: a commit isn't here and its fetch failed, so whether ${3:0:12} contains ${2:0:12} can't be read"; return 2; }
     miss=$(land_missing "$1" "$2" "$3") || { LS_ERR="$1: git can't tell whether ${2:0:12} and ${3:0:12} are here: $(mc_err)"; return 2; }
     [ "$miss" = 0 ] || return 1
@@ -285,7 +285,7 @@ v_land_check() {
   [ -n "$OPT_COMMIT" ] || die_usage "land --check needs --commit <sha>: the commit to check"
   command -v jq >/dev/null 2>&1 || die_usage "jq is required: install it"
   # origin/<base> decides a second parent and covers=: as last fetched, it may predate what landed (JSW-102).
-  $TMOUT_CMD git -C "$ROOT" fetch -q origin 2>"$ERRF" \
+  fetch_again $TMOUT_CMD git -C "$ROOT" fetch -q origin 2>"$ERRF" \
     || { printf 'check=unknown: the root'"'"'s fetch failed: %s\n' "$(mc_err)"; exit 4; }
   c=$(git -C "$ROOT" rev-parse -q --verify "$OPT_COMMIT^{commit}" 2>/dev/null) \
     || { printf 'check=unknown: %s is no commit here (fetched from origin)\n' "$OPT_COMMIT"; exit 4; }
@@ -349,7 +349,7 @@ v_land_check() {
       elif ! is_issue_branch "$ROOT_BASE" && [ "$ROOT_BASE" != "$PROD_BRANCH" ] && [ "$base" != "$mbase" ] && [ "$base" != "$ROOT_BASE" ]; then
         printf '%s\t%s\t%s#%s\tmerged into %s, not %s'"'"'s base (%s)\n' "$m" "${sha:0:12}" "$m" "$n" "$base" "$m" "$mbase" >> "$ERRF.rows"
         why=${why:-"$m#$n merged into $base, not $m's base"}; rc=1
-      elif ! $TMOUT_CMD git -C "$ROOT/$m" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF"; then
+      elif ! fetch_again $TMOUT_CMD git -C "$ROOT/$m" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF"; then
         # Its origin/<base> as last fetched may predate the merge: whether the pointer is on it can't be read.
         printf '%s\t%s\t%s#%s\tunknown: the fetch of %s failed\n' "$m" "${sha:0:12}" "$m" "$n" "$base" >> "$ERRF.rows"
         unk=${unk:-"$m: the fetch of origin/$base failed ($(mc_err)): read again"}

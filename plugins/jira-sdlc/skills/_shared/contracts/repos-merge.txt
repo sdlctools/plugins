@@ -8,17 +8,20 @@
 # one check every user command passes, JSW_ENTRY=<id> with JSW_ENTRY_SECRET and JSW_URL): the landing makes an entry
 # (command merge, or land for a story) for each merge it runs, started by the user's Merge or by policy under the user's
 # away box. Output, key=value lines in this order: `entry=<id> <user|policy>` (the entry's line), key= (story= with
-# --land), then (--land) refreshed= and qa=, `merged=<repo> <slug>#<n> <merge commit, 12 hex>` per PR this call merged,
+# --land), then (--land) refreshed= and qa=, `merged=<repo> <slug>#<n> <merge commit, 12 hex>` per PR this call merged, printed as it merges
+# (a call killed on a timeout has said what it merged),
 # `ci=pending|red <slug>#<n> <head, 12 hex>` when the CI gate stopped it on that PR (the app's CI wait reads this field,
 # never the error's words: pending → merge again later, with a new entry; red → stop), `landed=<the commit this call's
 # lander made, 12 hex>` or - (a refusal prints it only when the lander committed: the landing PR's CI pending on that
 # new head, review run 575; never the branch's own head when the pointers were already there), once the set has merged advance's `did=` and `notice=<KEY> ready-for-done` lines (repos-next.txt's advance,
-# run at once: ready for Done, the next features cut, a hold released), `state=` after (merged; qa when a Land's refresh
+# run at once: ready for Done, the next features cut, a hold released), `after=<what failed>` when something failed once
+# every PR of the set had merged (the read after the last merge, advance): no refusal, state=merged with exit 0, and
+# nothing in it needs a new merge, `state=` after (merged; qa when a Land's refresh
 # asks QA again, with a reason= line after it). error=<reason>: never parsed beyond showing it. What merged before a
-# refusal is listed. An entry the app doesn't confirm: user-entry.txt's cases.
+# refusal is listed, and an error= never says nothing was done once something merged. An entry the app doesn't confirm: user-entry.txt's cases.
 # Exit 0 done; 1 refused (error=, nothing more merged: the app doesn't confirm the entry, inside an app run, not
-# covered, CI, a lock or a story's QA hold: item 250, the story named); 4 unknown (a read wasn't complete, or the app
-# couldn't be asked: nothing done); 2 usage, on stderr.
+# covered, CI, a lock or a story's QA hold: item 250, the story named); 4 unknown (a read wasn't complete, the app
+# couldn't be asked, or a merge's answer was lost: the merged= lines say what merged, a new read the rest); 2 usage, on stderr.
 
 === merge-landing
 entry=7 user

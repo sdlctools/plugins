@@ -53,7 +53,7 @@ since=$(mlock_now)"
   # Held already: whose, and since when?
   old=$($TMOUT_CMD git -C "$ROOT" ls-remote origin "$ref" 2>/dev/null | awk '{ print $1; exit }')
   [ -n "$old" ] || { MLOCK_ERR="can't create $ref on origin: $(awk 'NF { print; exit }' "$ERRF")"; return 1; }
-  $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:refs/jsw/seen/$name" 2>/dev/null
+  fetch_again $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:refs/jsw/seen/$name" 2>/dev/null
   # Its message read once, its exit checked (JSW-90): a lock that can't be read is never stale, and never no hold.
   msg=$(git -C "$ROOT" log -1 --format=%B "$old" 2>/dev/null) \
     || { MLOCK_ERR="$name is locked (refs/jsw/lock/$name), and who holds it can't be read: try again"; return 1; }
@@ -123,7 +123,7 @@ mlock_landing_read() {
   out=$($TMOUT_CMD git -C "$ROOT" ls-remote origin "$ref" 2>"$ERRF") || return 1
   ML_OLD=$(printf '%s\n' "$out" | awk '{ print $1; exit }')
   [ -n "$ML_OLD" ] || return 0
-  $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:refs/jsw/seen/landing" 2>"$ERRF" || return 1
+  fetch_again $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:refs/jsw/seen/landing" 2>"$ERRF" || return 1
   ML_MSG=$(git -C "$ROOT" log -1 --format=%B "$ML_OLD" 2>"$ERRF") || return 1
 }
 ml_field() { printf '%s\n' "$ML_MSG" | sed -n "s/^$1=//p"; }
@@ -271,7 +271,7 @@ mledger_write() {
   old=$(printf '%s\n' "$old" | awk '{ print $1; exit }')
   lines=""
   if [ -n "$old" ]; then
-    if ! $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>/dev/null \
+    if ! fetch_again $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>/dev/null \
        || ! body=$(git -C "$ROOT" log -1 --format=%B "$old" 2>/dev/null); then
       printf 'repos: %s could not be read (unknown): what this run posted is not in it, nothing written (never a shorter ledger); a read right after it may not tell a stale answer from none\n' "$ref" >&2
       return 1

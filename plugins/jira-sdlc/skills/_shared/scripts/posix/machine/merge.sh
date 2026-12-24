@@ -24,10 +24,14 @@
 #       out of a story, or re-points a dependency).
 #
 # Output: entry=<id> <user|policy> first through the app's entry (repos.sh's guard), key= (story= with --land), refreshed= and qa= with
-# --land, merged=<repo> <slug>#<n> <merge commit, 12 hex> per PR merged by this call, landed=<the commit this call's
+# --land, merged=<repo> <slug>#<n> <merge commit, 12 hex> per PR merged by this call, printed as it merges (a call
+# killed later has still said it), landed=<the commit this call's
 # lander made, 12 hex> or -, then, once the set has merged, advance's did= and notice= lines (ready for Done, a hold
-# released and the next features cut at once, JSW-92), state= after; error=<reason> with exit 1 refused (nothing more
-# merged), 4 unknown (a read that wasn't complete: nothing done). What merged before a refusal is listed. A CI gate that
+# released and the next features cut at once, JSW-92), after=<what failed once the set had merged: it needs no new
+# merge> when something did, state= after; error=<reason> with exit 1 refused (nothing more
+# merged), 4 unknown (a read that wasn't complete: its reason says what had merged by then, or "nothing done"; or a merge
+# whose answer was lost). What merged before a refusal is listed. Once every PR of the set has merged, as GitHub says, a
+# read that fails is no refusal: state=merged, exit 0, with after= if advance fails too. A CI gate that
 # stopped it says ci=pending|red <slug>#<n> <head, 12 hex> before its error= (the app's CI wait reads the field, never
 # the reason). A refusal after this call's lander committed says landed=<it> before its error= too (review run 575).
 #
@@ -36,7 +40,7 @@
 # this file runs: user.sh (JSW_USER_SH), or the app's confirmed entry (JSW_ENTRY: contracts/user-entry.txt, one rule for
 # every user command), which the app's landing makes for each merge it runs. Inside an app run both are refused.
 
-MG_LINES="" MG_LANDED="-" MG_R5=""
+MG_MERGED="" MG_LANDED="-" MG_R5=""   # MG_MERGED: the PRs this call merged, "<slug>#<n>, …" (each one's merged= printed)
 
 # Every way out of a Land that took a hold at R5 keeps it only for a landing that really continues: a refresh that pushed
 # (QA again on the new heads), or one waiting for its refresh feature. A hold whose refresh wrote nothing (its push refused,
@@ -45,29 +49,60 @@ MG_LINES="" MG_LANDED="-" MG_R5=""
 mg_hold_orphan() { land_hold_orphan; }
 # mg_out <state> [<exit>] — the merge's answer, then exit (refused and unknown print error= first, through mg_fail)
 mg_out() {
-  printf '%s' "$MG_LINES"
   printf 'landed=%s\n' "$MG_LANDED"
   mlock_release
   [ -z "$MG_ADVANCE" ] || mg_advance
+  [ -z "$MG_AFTER" ] || printf 'after=%s\n' "$MG_AFTER"
   printf 'state=%s\n' "$1"
   ! mg_hold_orphan || printf 'repos: %s\n' "$(mg_hold_drop)" >&2
   exit "${2:-0}"
 }
 # mg_advance — the set merged (by this call, or found merged by a re-run): advance at once (the Jira reconcile, ready for Done, the next features cut),
 # so nothing waits for the next sync or a hand-run advance (JSW-92). Its did= and notice= lines; a failure is said on
-# stderr, never a failed merge (the PRs have merged: advance again).
-MG_ADVANCE=""
+# stderr and in after=, never a failed merge (the PRs have merged: advance again).
+MG_ADVANCE="" MG_AFTER=""
 mg_advance() {
-  local out rc
+  local out rc why st
   out=$(bash "$SC_DIR/repos.sh" advance "$OPT_KEY" --role "$OPT_ROLE" 2>"$ERRF"); rc=$?
   printf '%s\n' "$out" | grep -E '^(did|notice)=' || true
-  [ "$rc" -eq 0 ] || printf 'repos: merged, but advance %s answered exit %s (%s): repos.sh advance %s\n' "$OPT_KEY" "$rc" \
-    "$(printf '%s\n' "$out" | sed -n 's/^error=//p' | head -1)" "$OPT_KEY" >&2
+  if [ "$rc" -eq 0 ]; then
+    [ -n "$MG_UNREAD" ] || return 0
+    # advance's own read, complete, is the one that had failed: it decides (a PR opened meanwhile is no merged set)
+    st=$(printf '%s\n' "$out" | sed -n 's/^state=//p' | tail -1)
+    case "$st" in
+      merged) ;;
+      ''|unknown) MG_AFTER="the read after the merge failed ($MG_UNREAD), and advance couldn't read $OPT_KEY either: repos.sh next $OPT_KEY" ;;
+      *) printf 'error=%s merged, but %s reads %s now: run it again\n' "$MG_MERGED" "$OPT_KEY" "$st"; exit 1 ;;
+    esac
+    return 0
+  fi
+  why=$(printf '%s\n' "$out" | sed -n 's/^error=//p' | head -1)
+  MG_AFTER="advance $OPT_KEY answered exit $rc (${why:-$(mc_err)}): repos.sh advance $OPT_KEY"
+  printf 'repos: merged, but %s\n' "$MG_AFTER" >&2
+}
+# mg_unread <why> — a read failed after this call merged. The set's last PR merged (MG_SET): the set has merged, whatever
+# the read says, so the answer is merged and advance reads again. Else what merged is said with the failure, never
+# "nothing done".
+MG_SET="" MG_UNREAD=""
+mg_unread() {
+  if [ -n "$MG_SET" ]; then MG_UNREAD=$1; mg_merged; fi
+  if [ -n "$MG_MERGED" ]; then mg_fail 4 "$1: $MG_MERGED merged, the rest of the set isn't known: run it again"; fi
+  if [ "$MG_LANDED" != - ]; then mg_fail 4 "$1: nothing more done, run it again"; fi
+  mg_fail 4 "$1: nothing done, run it again"
+}
+# mg_merged — the set has merged: its hold ended, advanced, state=merged.
+mg_merged() {
+  # the held story has landed: its hold ends with it, whoever merged it (items 251, 254)
+  if [ "$OPT_KEY" = "$MLOCK_HOLD_FOR" ]; then
+    if [ -n "$MLOCK_HELD$MLOCK_MORE" ]; then MLOCK_HOLD_END=$OPT_KEY
+    else mlock_hold_end "$OPT_KEY" 2>/dev/null && printf 'repos: released the landing hold for %s: it has landed\n' "$OPT_KEY" >&2; fi
+  fi
+  MG_ADVANCE=1   # a re-run that finds it merged advances too: what a stop after the last merge left is done
+  mg_out merged
 }
 
 mg_fail() {   # mg_fail <exit> <reason>
   local why="$2"
-  printf '%s' "$MG_LINES"
   # a stop after this call's lander committed (the landing PR's CI pending on its new head) still names that commit: the
   # app's next check tells the lander's head from one pushed by someone else by it (review run 575)
   [ "$MG_LANDED" = - ] || printf 'landed=%s\n' "$MG_LANDED"
@@ -99,29 +134,30 @@ mg_qa() {
 }
 
 # mg_merge_one <repo> <slug> <n> <head> — merge one PR pinned to <head>: 0 merged (or found merged: GitHub answered a
-# retry), 1 refused (MG_ERR).
+# retry), 1 refused, 4 unknown: the merge answered an error, and whether it went through can't be read (MG_ERR).
 MG_ERR=""
 mg_merge_one() {
   local pr
   if JSW_LANDING="${MG_ENTRY:-user.sh}" $TMOUT_CMD bash "$GH_SH" pr merge "$3" -R "$2" --merge --match-head-commit "$4" >/dev/null 2>"$ERRF"; then return 0; fi
   MG_ERR="$2#$3: GitHub refused the merge ($(mc_err))"
   # a merge that went through and answered an error (a timeout): GitHub's own record says
-  pr=$(land_pr_read "$2" "$3") || return 1
+  pr=$(land_pr_read "$2" "$3") || { MG_ERR="$MG_ERR, and whether it went through can't be read ($(mc_err)): read again"; return 4; }
   [ "$(printf '%s' "$pr" | cut -f3)" = true ] && [ "$(printf '%s' "$pr" | cut -f4)" != "" ]
 }
 
 v_merge() {
-  local key="$OPT_KEY" round u st ac who code kind reason rows r repo slug n head rv ci done_any="" qa="-" lander rc why
+  local key="$OPT_KEY" round u st ac who code kind reason rows r repo slug n head rv ci done_any="" qa="-" lander rc why all
   [ -n "${JSW_USER_SH:-}" ] || [ -n "${JSW_ENTRY:-}" ] || die_usage "merge is the user's: user.sh merge $key"   # repos.sh's guard said it first
   mc_requires; mc_scratch
   if [ -n "$OPT_LANDFLAG" ]; then printf 'story=%s\n' "$key"; else printf 'key=%s\n' "$key"; fi
   MG_ENTRY=""; [ -n "${JSW_USER_SH:-}" ] || MG_ENTRY="entry $JSW_ENTRY"   # gh.sh's pr merge marker (its JSW_LANDING)
   for round in 1 2 3 4 5 6 7 8; do
-    mc_read "$key" next
+    if [ -z "$MG_SET" ]; then mc_read "$key" next
+    else mc_collect "$key" next; [ -z "$MC_REFUSE" ] || mg_unread "$MC_REFUSE"; fi
     u=$(land_unit "$key")
     st=$(printf '%s' "$u" | jq -r .state); reason=$(printf '%s' "$u" | jq -r .reason)
     if [ "$st" = unknown ] || ! jq -e '.jira.ok and ([.repos[] | select(.ok | not)] | length == 0)' "$MC_DIR/facts.json" >/dev/null; then
-      mg_fail 4 "$reason: nothing done, run it again"
+      mg_unread "$reason"
     fi
     ac=$(printf '%s' "$u" | jq -r .action); who=$(printf '%s' "$u" | jq -r .who); code=$(printf '%s' "$u" | jq -r '.code // "-"')
     kind=$(jq -r .kind "$MC_DIR/facts.json")
@@ -163,19 +199,13 @@ v_merge() {
         qa=$(mg_qa); printf 'qa=%s\n' "$qa"
       fi
       # QA due again (a refresh the hold or a conflict asked QA again for): the Land stops here, the refresh done
-      if [ "$st" = qa ] && [ -n "$L_REFRESHED" ]; then printf '%s' "$MG_LINES"; printf 'landed=-\nstate=qa\nreason=%s\n' "$L_PRE$reason"; mlock_release; exit 0; fi
+      if [ "$st" = qa ] && [ -n "$L_REFRESHED" ]; then printf 'landed=-\nstate=qa\nreason=%s\n' "$L_PRE$reason"; mlock_release; exit 0; fi
     elif [ "$kind" = story ] && [ "$st" != merged ]; then
       mg_fail 1 "$key is a story: its merge is its Land (user.sh land $key)"
     fi
     case "$st" in
       merged)
-        # the held story has landed: its hold ends with it, whoever merged it (items 251, 254)
-        if [ "$key" = "$MLOCK_HOLD_FOR" ]; then
-          if [ -n "$MLOCK_HELD$MLOCK_MORE" ]; then MLOCK_HOLD_END=$key
-          else mlock_hold_end "$key" 2>/dev/null && printf 'repos: released the landing hold for %s: it has landed\n' "$key" >&2; fi
-        fi
-        MG_ADVANCE=1   # a re-run that finds it merged advances too: what a stop after the last merge left is done
-        mg_out merged ;;
+        mg_merged ;;
       landing)
         mlock_take landing || mg_fail 1 "$MLOCK_ERR"
         land_act "$key" "$u"; rc=$?
@@ -183,7 +213,8 @@ v_merge() {
           # only a commit the lander made: pointers already there (no commit) leave the branch's own head unnamed
           0)  [ -z "$LAND_C" ] || MG_LANDED=${LAND_C:0:12}; continue ;;
           75|10) continue ;;
-          4)  mg_fail 4 "$L_REASON: nothing more done, run it again" ;;
+          4)  [ -n "$MG_MERGED" ] || mg_fail 4 "$L_REASON: nothing more done, run it again"
+              mg_unread "$L_REASON" ;;
           *)  mg_fail 1 "$L_REASON" ;;
         esac ;;
       approved|merging)
@@ -195,6 +226,7 @@ v_merge() {
                | .[] | [.repo, .slug, (.n | tostring), .head] | @tsv' "$MC_DIR/facts.json")
         [ -n "$rows" ] || mg_fail 1 "$key is $st, and no PR of it is open: $reason"
         mlock_take landing || mg_fail 1 "$MLOCK_ERR"
+        all=1   # the root's PR merges last, once no member's is open: after it, the set has merged
         while IFS=$'\t' read -r repo slug n head; do
           [ -n "$repo" ] || continue
           # the decision's own row for it: its review covers this head, its CI isn't pending
@@ -202,20 +234,21 @@ v_merge() {
           rv=${r%% *}; ci=$(printf '%s' "$r" | cut -d' ' -f2)
           [ "$rv" = success ] || mg_fail 1 "$key: no jsw/review success covers $slug#$n's head ${head:0:12}: review it first"
           case "$ci" in
-            pending) MG_LINES="${MG_LINES}ci=pending $slug#$n ${head:0:12}
-"; mg_fail 1 "$key: $slug#$n's CI is still running on ${head:0:12}: merge again once it passes (user.sh merge $key)" ;;
-            red)     MG_LINES="${MG_LINES}ci=red $slug#$n ${head:0:12}
-"; mg_fail 1 "$key: $slug#$n's CI failed on ${head:0:12}: fix it first" ;;
+            pending) printf 'ci=pending %s#%s %s\n' "$slug" "$n" "${head:0:12}"; mg_fail 1 "$key: $slug#$n's CI is still running on ${head:0:12}: merge again once it passes (user.sh merge $key)" ;;
+            red)     printf 'ci=red %s#%s %s\n' "$slug" "$n" "${head:0:12}"; mg_fail 1 "$key: $slug#$n's CI failed on ${head:0:12}: fix it first" ;;
           esac
-          mg_merge_one "$repo" "$slug" "$n" "$head" || mg_fail 1 "$MG_ERR"
-          MG_LINES="${MG_LINES}merged=$repo $slug#$n "
-          why=$(land_pr_read "$slug" "$n" | cut -f4)
-          MG_LINES="${MG_LINES}${why:0:12}
-"
+          mg_merge_one "$repo" "$slug" "$n" "$head" || mg_fail $? "$MG_ERR"
+          why=$(land_pr_read "$slug" "$n")
+          [ "$(printf '%s' "$why" | cut -f3)" = true ] || all=""   # merged, says the merge; not read back
+          why=$(printf '%s' "$why" | cut -f4)
+          printf 'merged=%s %s#%s %s\n' "$repo" "$slug" "$n" "${why:0:12}"
+          MG_MERGED="$MG_MERGED${MG_MERGED:+, }$slug#$n"
+          [ "$repo" = . ] || all=""
           done_any=1
         done <<EOF
 $rows
 EOF
+        MG_SET=$all
         continue ;;
       in-review)
         why=$(printf '%s' "$u" | jq -r '[.rows[] | select(.state == "OPEN" and .review != "success")] | first // {} | "\(.slug)#\(.pr | ltrimstr("#")) \(.head)"')

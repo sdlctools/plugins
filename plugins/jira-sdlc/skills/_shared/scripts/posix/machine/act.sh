@@ -186,7 +186,7 @@ act_story_ff() {
     mb=$(git -C "$wt/$m" symbolic-ref -q --short HEAD 2>"$ERRF"); case $? in 0|1) ;; *) fail "the story's worktree $wt: $m can't be read: $(mc_err)" ;; esac
     if [ "$mb" = "$sb" ]; then
       onb="${onb:+$onb }$m"
-      $TMOUT_CMD git -C "$wt/$m" fetch -q origin "+refs/heads/$sb:refs/remotes/origin/$sb" 2>"$ERRF" \
+      fetch_again $TMOUT_CMD git -C "$wt/$m" fetch -q origin "+refs/heads/$sb:refs/remotes/origin/$sb" 2>"$ERRF" \
         || fail "the story's worktree $wt: $m can't fetch origin/$sb: $(mc_err)"
       mo=$(git -C "$wt/$m" rev-parse -q --verify "refs/remotes/origin/$sb^{commit}") || fail "$m: origin has no $sb"
       mh=$(git -C "$wt/$m" rev-parse -q --verify "HEAD^{commit}") || fail "the story's worktree $wt: $m can't be read"
