@@ -380,6 +380,32 @@ relink_reads() {
   grep -qF "with \`relinked\`: what it read" "$f" && echo 'reads .id .issue_keys .prs .pr_url .relinked'
 }
 contract_run jsw-api relink relink_reads
+# Jobs version 2: each machine verb's route, what it sends and what it reads (a line only when its literal is there; a
+# job the app answers is printed whole, so its keys are the ones machine wait reads and the help names).
+machine_reads() {
+  local f="$P/jsw.sh" start=0 answer=0
+  grep -qF '_call GET "/api/v1/machines/"; _out ;;' "$f" && echo 'GET /api/v1/machines/'
+  grep -qF "first(.machines[] | select(.name == \$n)) | .starts_as // {}" "$f" && echo 'reads .machines[].name .machines[].starts_as .machines[].error'
+  grep -qF '_call POST "/api/v1/projects/$slug/machine-jobs/" "$body"; _out ;;' "$f" && start=1
+  [ "$start" = 1 ] && echo 'POST /api/v1/projects/<slug>/machine-jobs/'
+  grep -qF "'{machine: \$n, input: (" "$f" && echo 'sends .machine .input'
+  [ "$start" = 1 ] && echo 'reads .id .status .at .card'
+  grep -qF '_call GET "/api/v1/projects/$slug/machine-jobs/"; _out' "$f" \
+    && printf '%s\n' 'GET /api/v1/projects/<slug>/machine-jobs/' 'reads .jobs[].id .jobs[].project'
+  grep -qF '_call GET "/api/v1/machine-jobs/?waiting=1"' "$f" && echo 'GET /api/v1/machine-jobs/?waiting=1'
+  grep -qF '.jobs |= map(select(.project == $p))' "$f" && echo 'reads .jobs[].id .jobs[].project .jobs[].card.id .jobs[].card.answers'
+  grep -qF '_call POST "/api/v1/machine-jobs/cards/$card/answer/" "$(jq -nc' "$f" && answer=1
+  [ "$answer" = 1 ] && echo 'POST /api/v1/machine-jobs/cards/<card>/answer/'
+  grep -qF "'{answer: \$a} + (if \$n" "$f" && grep -qF '{note: $n}' "$f" && grep -qF '{data: $d}' "$f" \
+    && grep -qF '{relayed: true}' "$f" && echo 'sends .answer .note .data .relayed'
+  [ "$answer" = 1 ] && echo 'reads .id .status .at .card'
+  grep -qF '_call GET "/api/v1/machine-jobs/$1/"; _out' "$f" && echo 'GET /api/v1/machine-jobs/<id>/'
+  grep -qF 'elif $u == "card" and .card != null then "card"' "$f" && echo 'reads .id .status .at .card .blocks .steps .output'
+  grep -qF '/api/v1/events/?subject=MachineJob:$id&after=$after' "$f" && echo 'event machine_job.moved .payload.to'
+  grep -qF '_call POST "/api/v1/machine-jobs/$1/$verb/" '"'{}'"'; _out ;;' "$f" && grep -qE '^    cancel\|retry\)$' "$f" \
+    && printf '%s\n' 'POST /api/v1/machine-jobs/<id>/cancel/' 'reads .id .status' 'POST /api/v1/machine-jobs/<id>/retry/'
+}
+contract_run jsw-api machine machine_reads
 
 # The credential profile, as the app writes it: the plugin's reader reads every key from it.
 PROFILES="$XDG_CONFIG_HOME/jira-sdlc/profiles"; mkdir -p "$PROFILES"; chmod 700 "$XDG_CONFIG_HOME/jira-sdlc" "$PROFILES"
