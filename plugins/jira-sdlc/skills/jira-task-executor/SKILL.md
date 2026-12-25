@@ -52,7 +52,14 @@ the issue key is derived from the current branch (see Discovery below).
   command; gh itself holds no login for this project, so a bare `gh` would act
   as whoever logged it in last. Written `gh.sh <cmd>` below, invoked like
   `jira.sh`. `repos.sh` already uses it.
-- **Jira comment mechanics**: comments are written to a temp file and posted
+- **`<RUN_DIR>`** is `/tmp/jira-sdlc-${CLAUDE_SESSION_ID}`, this conversation's own
+  folder. Every file this run writes to post goes there, under the name its step
+  gives; the Write tool makes the folder, and a resumed run finds its own files
+  in it. Never a bare `/tmp/<KEY>-…` name: an older run's file may be there, Write
+  refuses it, and the post would send that older text. So **post a file only once
+  its Write succeeded**. An id that isn't filled in, and what to do when the wrong
+  text was posted: `../_shared/jira-api-reference.md` §11.
+- **Jira comment mechanics**: comments are written to a file in `<RUN_DIR>` and posted
   with `jira.sh --role executor issue comment add <KEY> --body-file <file>`.
   There is no inline-body form — the body always comes from a file, so backticks
   in it are never at risk of shell substitution; `jira.sh` stores plain text as
@@ -471,9 +478,9 @@ context.
       A row in state `error` is unknown, never none: stop and say which repo.
 
       - **Each OPEN row** → that PR now carries this run's commits. Write what
-        changed in its repo to `/tmp/<KEY>-fix-summary.md`
+        changed in its repo to `<RUN_DIR>/<KEY>-fix-summary-<pr>.md`
         (with the Write tool) and post it with
-        `gh.sh pr comment <pr> -R <slug> --body-file …`, so the reviewer's next
+        `gh.sh pr comment <pr> -R <slug> --body-file <that file>`, so the reviewer's next
         pass sees the fix instead of re-reading the whole diff.
       - **Then run `open-prs` (below) every time**, even when every PR is
         already open: it creates the missing ones, leaves the OPEN ones alone,
@@ -519,7 +526,7 @@ context.
       not the git remote you just read for the PR
       (`../_shared/project-config.md` § *Issue browse links*).
 
-    - Write the PR body to `/tmp/<KEY>-pr-body.md` with the Write tool — same
+    - Write the PR body to `<RUN_DIR>/<KEY>-pr-body.md` with the Write tool — same
       reason as Jira comments — and open the PRs. `--base` is the root's (`<PR_BASE>`); a member's PR targets
       that member's own base, on a `hotfix/` branch its own production branch (`open-prs` reads each member's
       `stack.d/STACK.md`, and refuses a hotfix whose `--base` isn't `<PROD_BRANCH>`). With member repos, say in the body which repo
@@ -528,7 +535,7 @@ context.
 
       ```bash
       bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" open-prs --title "<KEY>: <summary>" \
-        --body-file /tmp/<KEY>-pr-body.md --base "<PR_BASE>"
+        --body-file "<RUN_DIR>/<KEY>-pr-body.md" --base "<PR_BASE>"
       ```
 
       One row per PR: `created` or `exists`, with its URL — carry them into
@@ -591,13 +598,13 @@ context.
     comprehensive **run report**, so don't fragment it (no separate trivial
     "PR opened" comment earlier). Step 10's fix-summary on a re-run isn't a
     second run report: it's a *GitHub* PR comment, for the reviewer. Post the
-    report with the temp-file + `--body-file` convention:
+    report from a file, as every comment:
 
     ```bash
-    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role executor issue comment add <KEY> --body-file /tmp/<KEY>-report.md   # win/jira.ps1 on Windows
+    bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role executor issue comment add <KEY> --body-file "<RUN_DIR>/<KEY>-executor-report.md"   # win/jira.ps1 on Windows
     ```
 
-    (Write it to `/tmp/<KEY>-report.md` first, with the Write tool.)
+    (Write it to `<RUN_DIR>/<KEY>-executor-report.md` first, with the Write tool.)
 
 Reference: `../_shared/jira-api-reference.md` — the `jira.sh` command surface,
 field lists, comment mechanics and git/branch conventions this skill depends

@@ -30,6 +30,8 @@
 #         the variable, and `gh api` can still reach the merge endpoint. A PR
 #         merged on GitHub by hand is detected by the app instead ("merged
 #         outside the app").
+#         Also 5: a `pr` command whose --body-file is an older run's report or
+#         PR body (_jst_body.sh, which says how it tells).
 #
 # PowerShell twin: ../win/gh.ps1 (contract pair — same args/output/exit codes;
 # edit one, edit the other). Docs:
@@ -42,6 +44,7 @@
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/_jst_root.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/_jst_config.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/_jst_body.sh"
 
 # is_pr_merge <gh arguments> — `pr merge`: the subcommand after `pr`, past the
 # repo flag `pr` takes before it (`gh pr -R o/r merge 5`).
@@ -61,6 +64,19 @@ is_pr_merge() {
 if is_pr_merge "$@" && [ -z "${JSW_LANDING:-}" ]; then
   printf '%s\n' "jst-gh: gh pr merge refused: merges go through the app (jsw merge), whose landing queue runs it with JSW_LANDING set" >&2
   exit 5
+fi
+
+# A `pr` command's body file (pr review, comment, create, edit; repos.sh's PRs come through here too): never an older
+# run's text (_jst_body.sh).
+if [ "${1:-}" = pr ]; then
+  prev=""
+  for a in "$@"; do
+    f=""
+    case "$a" in --body-file=*) f=${a#--body-file=} ;; esac
+    case "$prev" in --body-file|-F) f=$a ;; esac
+    if [ -n "$f" ] && jst_old_body "$f"; then printf '%s\n' "jst-gh: $JST_OLD_BODY" >&2; exit 5; fi
+    prev=$a
+  done
 fi
 
 command -v gh >/dev/null 2>&1 || {

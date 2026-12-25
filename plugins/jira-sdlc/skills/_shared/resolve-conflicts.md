@@ -169,7 +169,7 @@ The recipes, applied first and named in the report:
 
 Stage only the resolved files and the new tests, then commit the merge with a
 message the resolution review recognises. Write it with the Write tool to
-`/tmp/<KEY>-merge-msg.txt` (a heredoc would stop for a prompt):
+`<RUN_DIR>/<KEY>-merge-msg.txt` (the skill's `<RUN_DIR>`; a heredoc would stop for a prompt):
 
 ```text
 <KEY> merge <base>: resolve <n> conflicted file(s)
@@ -182,7 +182,7 @@ Resolved-By: jira-task-executor (resolve mode)
 ```
 
 ```bash
-git -C <repo> commit -F /tmp/<KEY>-merge-msg.txt
+git -C <repo> commit -F "<RUN_DIR>/<KEY>-merge-msg.txt"
 ```
 
 The `Conflict-Resolved:` trailer is what `repos.sh resolutions` reads as
@@ -199,7 +199,7 @@ merge.
   `CONFLICT NOT RESOLVED: the machine still reads conflict: <reason>`.
 
 - Post one comment per PR whose repo you resolved
-  (`gh.sh pr comment <pr> -R <slug> --body-file …`): the merge commit and the
+  (`gh.sh pr comment <pr> -R <slug> --body-file "<RUN_DIR>/<KEY>-resolution-<pr>.md"`): the merge commit and the
   per-hunk table. The resolution review reads it.
 
 - Post the run report as the issue's Jira comment (step 12's mechanics), and

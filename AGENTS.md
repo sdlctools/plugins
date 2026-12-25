@@ -423,6 +423,13 @@ bash scripts/check-release.sh [--copies <repo>…]
 # (python3); no app, a scratch XDG_CONFIG_HOME. Run it after touching jsw.sh.
 bash plugins/jira-sdlc/skills/_shared/scripts/posix/jsw.test.sh
 
+# a run posts only what it wrote (backlog item 435): no skill names a posted file every run shares (each is in
+# <RUN_DIR>, the conversation's own folder); jira.sh comment add and gh.sh pr … refuse an older run's file under an old
+# shared name, and post a resumed run's own or one the user hands over (_jst_body); jira.sh issue comment delete takes
+# back the role's own comment only. A fake curl and gh, a few seconds. --ports runs the win/ ports beside them (needs
+# pwsh). Run it after touching _jst_body, a comment verb or a file name in a skill. CI's contracts job runs it.
+bash scripts/check-own-files.sh [--ports]
+
 # manifests are well-formed JSON (fallback if the claude CLI is unavailable)
 python3 -m json.tool .claude-plugin/marketplace.json > /dev/null
 python3 -m json.tool plugins/jira-sdlc/.claude-plugin/plugin.json > /dev/null
@@ -529,7 +536,9 @@ statuscheck's repo rows in both ports with them.
 A second shared pair, `posix/_jst_config.sh` / `win/_jst_config.ps1`, is the one
 config reader (JSW-37): plain keys local over team, and the credential group from
 one source, the project's own `.jst/` or a credential profile. No script parses
-an env file itself; `check-credentials.sh --ports` covers the pair. `statuscheck`'s `platform`
+an env file itself; `check-credentials.sh --ports` covers the pair. A third, `posix/_jst_body.sh` /
+`win/_jst_body.ps1`, is how `jira` and `gh` refuse a body file an older run left
+(`check-own-files.sh --ports`). `statuscheck`'s `platform`
 row then *confirms* the OS and the Windows runtime/ports, and honors
 `STATUSCHECK_FORCE_OS` so the Windows branch is testable on Linux. Re-verify parity after any change — pwsh 7 runs on Linux, so
 diff each port against its bash twin with the OS forced:

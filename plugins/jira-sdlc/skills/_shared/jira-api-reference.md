@@ -185,19 +185,20 @@ Each skill authenticates as its own role (§9), so a token only ever needs to
 cover that role's own calls:
 
 - **assigner** — `whoami`, `project exists`, `issue create` (which resolves
-  `--assignee` through a user search), `issue edit`, `comment add`, `issue delete`
+  `--assignee` through a user search), `issue edit`, `comment add` / `comment list` /
+  `comment delete`, `issue delete`
 - **executor** — `whoami`, `project exists`, `issue view`, `issue transition`,
-  `comment add` / `comment list`
+  `comment add` / `comment list` / `comment delete`
 - **reviewer** — `whoami`, `project exists`, `issue view`, `comment add` /
-  `comment list`, `issue transition`
+  `comment list` / `comment delete`, `issue transition`
 
 What each token kind grants that role:
 
 | Role | Non-scoped | Scoped classic (coarse) | Scoped granular |
 | -- | -- | -- | -- |
-| **assigner** | N/A | `read:jira-user`, `read:jira-work`, `write:jira-work` | `read:user:jira`, `read:project:jira`, `read:field:jira`, `read:issue-type:jira`, `write:issue:jira`, `write:comment:jira`, `delete:issue:jira` — **plus** whatever else `POST /issue` demands (same bundle problem) |
-| **executor** | N/A | `read:jira-user`, `read:jira-work`, `write:jira-work` | `read:user:jira`, `read:project:jira`, `read:issue:jira`, `read:issue.transition:jira`, `read:comment:jira`, `write:issue:jira`, `write:comment:jira` — **plus** the whole `GET /issue` read bundle |
-| **reviewer** | N/A | `read:jira-user`, `read:jira-work`, `write:jira-work` | `read:user:jira`, `read:project:jira`, `read:issue:jira`, `read:issue.transition:jira`, `read:comment:jira`, `write:issue:jira`, `write:comment:jira` — **plus** the whole `GET /issue` read bundle |
+| **assigner** | N/A | `read:jira-user`, `read:jira-work`, `write:jira-work` | `read:user:jira`, `read:project:jira`, `read:field:jira`, `read:issue-type:jira`, `write:issue:jira`, `write:comment:jira`, `delete:comment:jira`, `delete:issue:jira` — **plus** whatever else `POST /issue` demands (same bundle problem) |
+| **executor** | N/A | `read:jira-user`, `read:jira-work`, `write:jira-work` | `read:user:jira`, `read:project:jira`, `read:issue:jira`, `read:issue.transition:jira`, `read:comment:jira`, `write:issue:jira`, `write:comment:jira`, `delete:comment:jira` — **plus** the whole `GET /issue` read bundle |
+| **reviewer** | N/A | `read:jira-user`, `read:jira-work`, `write:jira-work` | `read:user:jira`, `read:project:jira`, `read:issue:jira`, `read:issue.transition:jira`, `read:comment:jira`, `write:issue:jira`, `write:comment:jira`, `delete:comment:jira` — **plus** the whole `GET /issue` read bundle |
 
 **Why Non-scoped is N/A in every row**: an unscoped classic token carries the
 account's full Jira permissions, so there is no per-role scope list to give —
@@ -416,6 +417,7 @@ jira --role assigner|executor|reviewer <command>
   issue assign     <KEY> (--to email|@me | --remove)
   issue comment add  <KEY> (--body-file FILE | --adf-file FILE)   (§11)
   issue comment list <KEY>                  raw JSON on stdout; every page, checked against total
+  issue comment delete <KEY> <ID>           a comment this role's own account wrote, no other (§11)
   issue search    --jql JQL [--fields a,b] [--reconcile id,id]
                                             every page to isLast: {"issues":[…],"isLast":true} (below)
   issue attach    <KEY> <FILE>                  upload a file attachment
@@ -456,7 +458,7 @@ inline comment body** — comments always come from a file (§11); and `create`
 
 - **Reads** (`whoami`, `issue view`, `comment list`) print **raw JSON** on
   stdout — pipe it to `jq`. **Writes** (`edit`, `transition`, `assign`,
-  `comment add`, `delete`) print **nothing** on success (REST returns `204`).
+  `comment add`, `comment delete`, `delete`) print **nothing** on success (REST returns `204`).
   **`create`** prints just the new key. Errors go to **stderr**.
 - Exit codes: `0` ok · `1` transport · `2` usage · `3` auth (401) · `4`
   not-found/permission (404) · `5` validation (400) · `6` forbidden (403) ·
@@ -577,8 +579,8 @@ message, never for the comparison.
 ### Add a comment
 
 ```bash
-jira.sh issue comment add <KEY> --body-file /tmp/comment.txt   # plain text
-jira.sh issue comment add <KEY> --adf-file  /tmp/comment.adf   # a bare ADF "doc" object
+jira.sh issue comment add <KEY> --body-file <RUN_DIR>/comment.txt   # plain text
+jira.sh issue comment add <KEY> --adf-file  <RUN_DIR>/comment.adf   # a bare ADF "doc" object
 ```
 
 There is **no inline `--body`** — a comment body always comes from a file. With
@@ -589,13 +591,31 @@ an ADF `doc` object yourself and pass it with `--adf-file`. Because the body is
 read from a file, backticks and other shell-active characters in it are never
 at risk of command substitution.
 
+**The file is the conversation's own** (`<RUN_DIR>` in the skills): `/tmp/jira-sdlc-<conversation id>/<name>`, written
+with the Write tool, which makes the folder. A skill's text gets the id filled in when it loads (`${CLAUDE_SESSION_ID}`);
+in a shell it is `CLAUDE_CODE_SESSION_ID`. A resumed run keeps its conversation, so it finds its own files again, and no
+other run can have left one there. A client that fills in no id takes `/tmp/jira-sdlc-<KEY>-<UTC time>`, chosen once for
+the run.
+
+- **Post a file only once its Write succeeded.** Write refuses a file that exists and wasn't read in this conversation:
+  posting it anyway sends whatever it held. `comment add` refuses a file that isn't there (exit `1`).
+- **The script refuses an older run's file.** In a Claude Code conversation, `jira.sh issue comment add` (exit `2`) and
+  `gh.sh pr …` (exit `5`; `repos.sh open-prs` posts through it) refuse a `<KEY>-report.md`, `<KEY>-pr-body.md` or
+  `<KEY>-fix-summary.md` straight in the temp folder, the names every run shared before, when it was last written before
+  the conversation began. The reason names the file and its age. Any other file is posted as given, whatever its age:
+  the script can't tell a stale one from one the user handed over.
+
+### Delete a comment of your own
+
 ```bash
-cat > /tmp/c.txt <<'EOF'
-Multi-line comment body in plain text.
-Backticks (`like this`) are literal — they're in the file, not the shell.
-EOF
-jira.sh issue comment add <KEY> --body-file /tmp/c.txt
+jira.sh --role <role> issue comment list <KEY>          # the ids: .comments[] with .id, .author.displayName, .created
+jira.sh --role <role> issue comment delete <KEY> <ID>
 ```
+
+For a comment this role posted by mistake (an older run's text): delete it, post the right one, and say both in the
+report, since its watchers were notified. It deletes only what the role's own account wrote: another author's comment is
+refused (exit `6`) and stays the user's to remove. Never delete one that was right when it was posted: the comments are
+the issue's record. A project that doesn't grant the account Jira's "Delete own comments" answers exit `6`, saying so.
 
 ### Machine-recoverable comment markers
 
@@ -689,8 +709,9 @@ an ad-hoc `Bug`), provision it manually **before** invoking the executor:
 3. Post the durable PR-base fallback the assigner normally posts. `jira.sh`
    has no inline body, so write the one line to a file first (§11):
    ```bash
-   printf 'PR target branch: %s.\n' "$BASE" > /tmp/prbase.txt
-   jira.sh issue comment add <KEY> --body-file /tmp/prbase.txt
+   F=$(mktemp)
+   printf 'PR target branch: %s.\n' "$BASE" > "$F"
+   jira.sh issue comment add <KEY> --body-file "$F"
    ```
 4. `cd` into the new worktree and run the executor.
 
