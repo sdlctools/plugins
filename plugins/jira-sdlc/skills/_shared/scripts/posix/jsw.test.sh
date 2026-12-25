@@ -285,7 +285,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(404, {"error": "instance 9 isn't a playground, and has no chat"})
         if p == "/api/v1/issues/JSW-1/work/":
             return self.send(200, {"key": "JSW-1", "project": {"slug": "p"}, "shown": 5,
-                                   "runs": {"executor": [RUNS[10]], "reviewer": [RUNS[11]], "assigner": []},
+                                   "runs": {"executor": [{**RUNS[10], "room": CONFIG.get("room")}], "reviewer": [RUNS[11]], "assigner": []},
                                    "landings": [LANDINGS[50]]})
         if p == "/api/v1/issues/JSW-2/work/":   # never run: no previous run, no choice to make
             return self.send(200, {"key": "JSW-2", "project": {"slug": "p"}, "shown": 6,
@@ -711,6 +711,18 @@ eq "the profile's id is sent" '{"kind":"reviewer","note":"","profile":3}' "$(las
 run run reviewer JSW-2 --profile old; rc "a retired profile -> 4" 4 $?
 run run executor JSW-1 --revise; rc "--revise without a note -> 2" 2 $?
 run run executor JSW-1 --revise --profile opus --note "$TMP/note"; rc "--revise with a profile -> 2" 2 $?
+run run executor JSW-1 --anyway; rc "--anyway without --revise -> 2" 2 $?
+stub config '{"room": {"context": 820000, "limit": 900000, "state": "little"}}'
+run run executor JSW-1; rc "a session with little room left -> 5" 5 $?
+eq "the choice says how much" '[["revise","fresh"],820000,900000]' "$(jq -c '[.choose, .room.context, .room.limit]' "$OUT")"
+has "and names --anyway" "820000 of its 900000 tokens" "$(cat "$ERR")"
+has "the fresh run's note is the report" "with its report (jsw run show 10) as the note" "$(cat "$ERR")"
+run run executor JSW-1 --revise --anyway --note "$TMP/note"; rc "--revise --anyway -> 0" 0 $?
+eq "it is sent" true "$(last .body.anyway)"
+stub config '{"room": {"context": 905000, "limit": 900000, "state": "none"}}'
+run run executor JSW-1; rc "a session at its limit -> 5" 5 $?
+eq "only a fresh run is a choice" '["fresh"]' "$(jq -c .choose "$OUT")"
+stub config '{"room": null}'
 run run executor JSW-1 --revise --fresh; rc "--revise and --fresh -> 2" 2 $?
 printf 'and the docs\n' | J run executor JSW-1 --revise --note - >"$OUT" 2>"$ERR"; rc "--revise --note - (stdin) -> 0" 0 $?
 eq "it revises the latest run" "/api/v1/projects/p/runs/10/revise/" "$(last -r .path)"
@@ -778,6 +790,18 @@ eq "a wait from an older cursor sees the answer first" "ask.answered" "$(jq -r .
 run wait 11 --until end --after "$NEXT" --timeout 20; rc "wait --until end -> 0" 0 $?
 wait "$EMIT"
 eq "the run's end wakes it" "end" "$(jq -r .woke "$OUT")"
+# A notice wakes every form, once: the next wait goes on from its cursor.
+FROM=$(jq -r .after "$OUT")
+for t in run.over_time run.context_high setup_run.context_limit; do
+  for u in ask end change; do
+    stub emit "{\"type\": \"$t\", \"subject_type\": \"Run\", \"subject_id\": 11, \"payload\": {\"limit_min\": 120}}"
+    run wait 11 --until "$u" --after "$FROM" --timeout 20
+    eq "$t wakes --until $u" "notice $t" "$(jq -r '.woke + " " + .event.type' "$OUT")"
+    FROM=$(jq -r .after "$OUT")
+  done
+done
+stub emit '{"type": "run.over_time", "subject_type": "Run", "subject_id": 99, "payload": {}}'
+run wait 11 --until end --after "$FROM" --timeout 2; eq "another run's notice doesn't" "timeout" "$(jq -r .woke "$OUT")"
 run wait 404 --timeout 1; rc "wait on no run -> 4" 4 $?
 
 # 7. ask answer ---------------------------------------------------------------

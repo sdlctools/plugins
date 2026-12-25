@@ -2,7 +2,7 @@
 name: jira-task-qa
 description: Follows the QA plan the executor wrote for the issue whose worktree you are standing in — no issue-key argument; the key comes from the branch. Checks that the plan covers every acceptance criterion, makes sure the issue's instance is up, performs each step in Chrome through Claude in Chrome, and records it as pass, fail or couldn't perform with its evidence (screenshots, a GIF, console and network errors). Ends with a report whose last line is its marker (QA PASSED / FAILED / INCOMPLETE / NOT NEEDED). Never edits, commits or pushes code, never judges the change, and posts nothing to Jira or GitHub. Runs by hand or headless (claude -p --chrome); a rerun after a revision repeats only the steps the fix touched and the ones that didn't pass.
 disable-model-invocation: true
-allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-qa" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/jira.ps1" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/statuscheck.ps1" *), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/jira.ps1" *), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/statuscheck.ps1" *), Bash(JST_ISSUE_KEY=* JST_WORKTREE_DIR=* JST_BRANCH=* JST_PARENT_BRANCH=* JST_PROJECT_KEY=* JST_MEMBERS=* bash .jst/bootstrap.sh), Bash(./stack *), Bash(convert *), Bash(magick *), Bash(date *), Bash(printenv JSW_RUN_LIMIT_MIN JSW_RUN_DEADLINE), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(cp *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, mcp__claude-in-chrome__*
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-qa" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/jira.ps1" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/statuscheck.ps1" *), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/jira.ps1" *), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/statuscheck.ps1" *), Bash(JST_ISSUE_KEY=* JST_WORKTREE_DIR=* JST_BRANCH=* JST_PARENT_BRANCH=* JST_PROJECT_KEY=* JST_MEMBERS=* bash .jst/bootstrap.sh), Bash(./stack *), Bash(convert *), Bash(magick *), Bash(date *), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(cp *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Read, Grep, Glob, Write, mcp__claude-in-chrome__*
 ---
 
 <!-- contract: qa-markers (contracts/qa-markers.txt): the jira-sdlc web app parses it -->
@@ -141,21 +141,12 @@ executor's claim and the reviewer judges that claim, not yours.
 The steps to run: all of them, or, with `previous=` and `since=`, the set §5 names. Read
 the previous `report.md`, compute the set, and say it in the report's header line.
 
-**The run's budget.** A run the web app started is told its time limit
-(`../_shared/jira-api-reference.md` §14, *A run's environment*); read it now and again
-before each step:
-
-```bash
-printenv JSW_RUN_LIMIT_MIN JSW_RUN_DEADLINE; date -u +%Y-%m-%dT%H:%M:%SZ
-```
-
-`JSW_RUN_DEADLINE` (UTC) is a lower bound on when the app stops the run: plan against it,
-never treat it as exact (both unset: a run outside the app, no arithmetic). Write each
-step's result into `report.md` as it ends, so a stopped run leaves what it saw. The time
-left can't cover the next step plus §6 (the report, its records, the marker) → don't
-start it: the rest are `<n>. couldn't perform — not run: out of time — evidence: none`
-(so a rerun runs them), the result is `QA INCOMPLETE`, and §6
-records it, never a pass on the steps that ran.
+**A run can be cut off** (a restart, the usage limit; never for its time): write each step's
+result into `report.md` as it ends, so what was seen is kept. **The app says the
+conversation reached its context limit** (a run it started, in the words it announced) →
+start no other step: the rest are `<n>. couldn't perform — not run: context limit — evidence:
+none` (so a rerun runs them), the result is `QA INCOMPLETE`, and §6 records it, never a pass
+on the steps that ran.
 
 ## 4. The instance
 

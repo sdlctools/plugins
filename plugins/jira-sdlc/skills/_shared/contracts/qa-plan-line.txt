@@ -36,4 +36,4 @@ QA: none, because the plan was dropped after the review
 QA plan docs/qa/XX-7.md
 
 === owed reads=owed
-QA: owed, because the run stopped at its time limit before its QA plan
+QA: owed, because the run reached its context limit before its QA plan
