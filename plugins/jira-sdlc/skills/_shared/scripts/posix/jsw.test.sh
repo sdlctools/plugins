@@ -143,6 +143,9 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"confirmed": True, "entry": 7, "key": q.get("key"), "command": q.get("command"),
                                    "started": "user", "by": "admin"})
         if p == "/status/version/":   # no auth, as the app's
+            if CONFIG.get("version_503"):
+                CONFIG["version_503"] -= 1
+                return self.send(503, "<h1>starting</h1>", "text/html")
             if CONFIG["api"] is None:
                 return self.send(404, "<h1>Not Found</h1>", "text/html")
             return self.send(200, {"api": CONFIG["api"], "events": CONFIG["events"]})
@@ -602,6 +605,19 @@ sleep 1.2; kill -0 "$W" 2>/dev/null && _c ok "a lost connection and a restarting
 stub config '{"login_state": "allowed"}'
 wait "$W"; rc "and the answer still arrives -> 0" 0 $?
 eq "said once" "1" "$(grep -c 'does not answer now' "$ERR")"
+stub config '{"login_wait": 0}'; J login --request >/dev/null; stub config '{"login_wait": 5}'
+J login --wait >"$OUT" 2>"$ERR" & W=$!
+sleep 0.8; cp "$RF" "$TMP/older.request"; jq '.secret = "sec-newer"' "$TMP/older.request" > "$RF"   # asked again meanwhile
+stub config '{"login_state": "ended"}'
+wait "$W"; rc "a wait whose request a newer one replaced -> 9" 9 $?
+eq "it leaves the newer request's secret" "sec-newer" "$(jq -r .secret "$RF" 2>/dev/null)"
+has "and names the wait for it" "jsw login --wait waits for it" "$(cat "$ERR")"
+rm -f "$RF"; stub config '{"login_wait": 0}'
+J login --request >/dev/null; stub config '{"login_state": "allowed", "version_503": 2}'
+run login --wait; rc "a wait started while the app restarts waits that out too -> 0" 0 $?
+J login --request >/dev/null; stub config '{"events": 2}'
+run login --wait; rc "but not a version it doesn't speak -> 7" 7 $?
+stub config '{"events": 1}'
 stub config '{"login_wait": 0, "collect_drop": 1}'
 J login --request >/dev/null; stub config '{"login_state": "allowed"}'
 run login --wait; rc "the token's own answer lost -> 5, never asked for twice" 5 $?

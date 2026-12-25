@@ -790,9 +790,11 @@ one (JSW-56); the lifecycle's skills never do.
 - **The app**: `JSW_URL` (default `http://127.0.0.1:8590`), or `--url` before the
   command. Every call first reads `GET status/version/` and stops (exit `7`) when
   the app's API or events version isn't the one this `jsw` speaks.
+
 - **Signing in by a link** (backlog 49), the usual way for any session but the lead:
   nothing is copied. Two commands, because a session can't show a command's output
   while it still runs:
+
   1. `jsw login --request [--label L] [--scopes S,…] [--lane KEY,…] [--hours H]` prints
      `{link, check, scopes, hours, …}` and ends at once. **Show the user the link and the
      check code in the chat.** With no options it asks for `read`, `run` and `answer`,
@@ -805,20 +807,22 @@ one (JSW-56); the lifecycle's skills never do.
   In a terminal, `jsw login --request --wait` does both (the link on stderr). The user
   allows it in the app, signed in, on the link's page, with the same rights or fewer;
   they compare the check code there with the one you showed, so never leave it out.
+
   - **What it can't give**: the lead's role, `plan`, `merge` or a station's. The
     lead has its own start line.
   - **Before the end**: `whoami` has `session.ends_in_s` and `ends_soon`, and in a
     session's last half hour (its last quarter, when it was made for under two hours)
     every command says so on stderr. `jsw login --request --again` asks for the same
     label, rights, lane and hours, before the end or after a `3`; the new session keeps
-    the runs of the one before it, which ends when the new one signs in. Rights a
+    the runs of the one before it, which ends when the new one signs in (in a plain
+    terminal, with no conversation, the old one goes on to its own end). Rights a
     request can't give are left out, and named in `left_out`.
   - **The link's address** is the app's own. When the user's browser reaches the app
-    elsewhere (the far end of an SSH tunnel), name that address once, `--web
-    http://localhost:18790` or `JSW_WEB_URL`: it is remembered per app URL
+    elsewhere (the far end of an SSH tunnel), name that address once, `--web http://localhost:18790` or `JSW_WEB_URL`: it is remembered per app URL
     (`--web app` forgets it).
   - Only this computer can ask. A command through an SSH tunnel to it counts as this
     computer: the app can't tell them apart, and its page says so.
+
 - **Identity**: `jsw login --code <start code>` trades a start code (the app's
   Settings → Agents; the lead's from Settings → Lead) instead. Either way the agent
   session's bearer token is kept `0600` in
@@ -829,6 +833,7 @@ one (JSW-56); the lifecycle's skills never do.
   (the lead's, a manager's when its start code ticks it, never a station's); a job's
   start, cancel, retry and resume are `plan` (the lead's); and an issue-less `run` is
   refused to a session with a lane.
+
 - **One conversation, one identity** (JSW-55). The conversation id is
   `CLAUDE_CODE_SESSION_ID`, which Claude Code sets in its shell. `jsw` sends it on
   every call (the `X-Jsw-Conversation` header, the login included), the app binds
@@ -838,6 +843,7 @@ one (JSW-56); the lifecycle's skills never do.
   token of its own until it logs in, and never acts as this one. `logout` forgets
   this conversation's token only. The file of the layout before JSW-55
   (`<the URL>.json`, one per URL) is never read.
+
   - **Outside a conversation** (no `CLAUDE_CODE_SESSION_ID`: a plain terminal,
     another assistant) the file is `<the URL>.no-conversation.json` and the session
     is bound to none: a manager's or a station's code works there, a lead's is
@@ -849,6 +855,7 @@ one (JSW-56); the lifecycle's skills never do.
     `--fork-session` starts a new id, so the fork has no token and isn't the lead:
     it needs a start code of its own, and for the lead that is a handover (a new
     lead conversation from Settings → Lead).
+
 - **The lead conversation** is made in the app's Lead view and started with the line
   it shows (JSW-56, JSW-59: `claude --plugin-dir … --append-system-prompt '<the standing instructions>' '/jira-sdlc:lead <code>` + newline + `<the previous lead's handover brief>'`;
   the `lead` skill runs the login, then reads the brief again with `lead brief` when it moved). One is
@@ -856,6 +863,7 @@ one (JSW-56); the lifecycle's skills never do.
   that names the handover. It has no expiry, shares the seat with the user (its
   `plan` writes need nothing taken) and is recorded under its own name
   (`lead-3 for admin`).
+
 - **Away mode** is what the user lets the lead do in their place: `whoami`'s
   `session.away` is the grant as it stands now, `{on, until, ended, boxes, in_force}`; `in_force` lists the boxes usable this moment (`merge`, `done`,
   `wipe`, `approve`, `answer`, `permission`, `land-story`: a story's landing into its base, JSW-73). Read it there before an action a box

@@ -565,7 +565,7 @@ cmd_login() {
     _login_request
     [ "$wait" = 1 ] || { jq 'del(.secret, .until) + {next: "jsw login --wait"}' "$(_request_file)"; return; }
     jq -r '"jsw: open \(.link)\njsw: and allow it if the page shows the check code \(.check)"' "$(_request_file)" >&2
-    _login_wait
+    _login_wait 1
   else
     [ "$wait" = 1 ] && [ -z "$asked" ] || usage
     _login_wait
@@ -621,34 +621,51 @@ _login_request() {
        secret: $s, until: ($now + .minutes * 60)}' "$RESP_FILE" | _keep "$f" || exit $?
 }
 
+# FILE TAKE: a request that is over is forgotten, but only while the file is still its own ({secret}, as a wait read it):
+# the conversation may have asked again meanwhile, and the newer request's secret is nowhere else. 1: it is another's.
+_drop_request() {
+  [ -f "$1" ] || return 0
+  [ "$(jq -c '{secret}' "$1" 2>/dev/null)" = "$2" ] || return 1
+  rm -f "$1"
+}
+
 # login --wait: the answer to this conversation's request, then its token. The secret goes in the calls' bodies, from
 # the file, never on a command line. The app gone, restarting or too busy, or a connection lost: tried again until the request
 # would have ended; the wait itself never carries the token, so nothing is lost with it.
-_login_wait() {
-  local f until rc said="" ask take state
+_login_wait() {   # [1: the handshake is done]
+  local f until rc said="" ask take state shook="${1-}"
   f=$(_request_file) || exit $?
   [ -f "$f" ] || die "$EX_NOTFOUND" "no sign-in request of this conversation waits: jsw login --request makes one"
   until=$(jq -r '.until + 150' "$f")   # past the app's own end and its grace for collecting
   ask=$(jq -c '{secret, wait: 25}' "$f"); take=$(jq -c '{secret}' "$f")
   while :; do
-    _QUIET=1; _request POST /api/v1/agent/requests/state/ "$ask" 40 2>/dev/null; rc=$?; _QUIET=""
-    state=$(jq -r '.state // empty' "$RESP_FILE" 2>/dev/null)
+    rc=0; state=""
+    if [ -z "$shook" ]; then
+      ( _handshake ) 2>/dev/null; rc=$?
+      [ "$rc" != "$EX_VERSION" ] || _handshake   # said, and the end: waiting mends no version
+      [ "$rc" != 0 ] || shook=1
+    fi
+    if [ "$rc" = 0 ]; then
+      _QUIET=1; _request POST /api/v1/agent/requests/state/ "$ask" 40 2>/dev/null; rc=$?; _QUIET=""
+      state=$(jq -r '.state // empty' "$RESP_FILE" 2>/dev/null)
+    fi
     if [ "$rc" = 0 ] && [ "$state" = allowed ]; then
       state=collecting
       _QUIET=1; _request POST /api/v1/agent/requests/collect/ "$take" 2>/dev/null; rc=$?; _QUIET=""
-      if [ "$rc" = 0 ]; then _signed_in; rm -f "$f"; return; fi
+      if [ "$rc" = 0 ]; then _signed_in; _drop_request "$f" "$take"; return; fi
       [ "$HTTP_CODE" = 409 ] && continue   # answered or ended meanwhile: the state says which
     fi
     [ "$HTTP_CODE" = 429 ] && rc=$EX_UNREACHABLE   # too many waits at once: later
     case "$rc:$state" in
       0:pending) continue ;;
-      0:denied) rm -f "$f"; die "$EX_DENIED" "the user denied the sign-in: go on without the app, or ask them what they want" ;;
-      0:ended) rm -f "$f"; die "$EX_ENDED" "the sign-in request ended with no answer (each waits 10 minutes): jsw login --request makes another, when the user is there" ;;
-      0:collected) rm -f "$f"; die "$EX_REFUSED" "the request's token was handed over already, once: if it didn't get here (a connection lost at that moment), ask again, jsw login --request" ;;
-      "$EX_NOTFOUND":*) rm -f "$f"; die "$EX_NOTFOUND" "the app at $URL doesn't know this request: jsw login --request makes another" ;;
-      "$EX_REFUSED":*) rm -f "$f"; _fail "$rc"; exit "$rc" ;;
+      0:denied) _drop_request "$f" "$take"; die "$EX_DENIED" "the user denied the sign-in: go on without the app, or ask them what they want" ;;
+      0:ended) _drop_request "$f" "$take" || die "$EX_ENDED" "this conversation asked again, and the newer request took this one's place: jsw login --wait waits for it"
+        die "$EX_ENDED" "the sign-in request ended with no answer (each waits 10 minutes): jsw login --request makes another, when the user is there" ;;
+      0:collected) _drop_request "$f" "$take"; die "$EX_REFUSED" "the request's token was handed over already, once: if it didn't get here (a connection lost at that moment), ask again, jsw login --request" ;;
+      "$EX_NOTFOUND":*) _drop_request "$f" "$take"; die "$EX_NOTFOUND" "the app at $URL doesn't know this request: jsw login --request makes another" ;;
+      "$EX_REFUSED":*) _drop_request "$f" "$take"; _fail "$rc"; exit "$rc" ;;
     esac
-    [ "$(date +%s)" -lt "$until" ] || { rm -f "$f"; die "$EX_UNREACHABLE" "the app at $URL didn't answer until the request had ended: once it does, jsw login --request makes another"; }
+    [ "$(date +%s)" -lt "$until" ] || { _drop_request "$f" "$take"; die "$EX_UNREACHABLE" "the app at $URL didn't answer until the request had ended: once it does, jsw login --request makes another"; }
     [ -n "$said" ] || printf 'jsw: the app at %s does not answer now: still waiting for the sign-in\n' "$URL" >&2
     said=1
     sleep "${JSW_LOGIN_RETRY_S:-3}"
@@ -1968,7 +1985,8 @@ case "$cmd" in
   login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|teams|backlog|events|merge|entry|story|epic|recap|lead|job|machine|playground) : ;;
   *) usage ;;
 esac
-if [ "$cmd" = logout ]; then _ready nohandshake; else _ready; fi
+# login --wait alone shakes hands itself: started while the app restarts, it waits that out too.
+if [ "$cmd" = logout ] || { [ "$cmd" = login ] && [ "$*" = --wait ]; }; then _ready nohandshake; else _ready; fi
 
 case "$cmd" in
   login)   cmd_login "$@" ;;
