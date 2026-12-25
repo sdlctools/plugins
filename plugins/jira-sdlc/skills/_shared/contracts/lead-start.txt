@@ -7,6 +7,11 @@
 # literal: name: handover
 # literal: $ARGUMENTS
 # literal: mode=late
+# literal: ## Open threads
+# literal: ### Waiting on the user
+# literal: ### Under way
+# literal: ### Agreed, not started
+# literal: ## Last message to the user
 # shape: ^/jira-sdlc:lead [^[:space:]]+$
 # shape: ^/jira-sdlc:handover( mode=late)?$
 # what: the lead conversation (JSW-55, JSW-56, JSW-59). The app's start line is `claude --plugin-dir '<plugin>'
@@ -18,13 +23,36 @@
 # <label>'s handover brief: it has none. Its facts:` and the recap's command, `jsw recap --session <id>`, in
 # backticks. The skills' names are the contract: /jira-sdlc:lead reads its arguments' first word as the code and the
 # rest as the brief (naming $ARGUMENTS once), /jira-sdlc:handover is what a handover run starts (stdin
-# `/jira-sdlc:handover mode=late` for a late one, its final message the brief, 8,000 characters at most).
+# `/jira-sdlc:handover mode=late` for a late one, its final message the brief). A brief has no size to fit; the
+# app refuses (and doesn't store a late) one whose whole argument (command, code, header, brief) is over 100,000 bytes:
+# Linux takes 131,072 in one argument. Two of the brief's sections are the skills' own agreement, by their headings; the
+# app reads neither: `## Open threads` (always there, `None.` when there are none; its groups `### Waiting on the user`,
+# `### Under way`, `### Agreed, not started`), which the new lead says back to the user before it starts, resumes or
+# files anything, and, only when a message waits for the user's answer, `## Last message to the user`, the brief's last
+# section: everything under it is that message, word for word, which the new lead shows the user.
 
 === start reads=lead
 /jira-sdlc:lead ABCD-1234
 Handover brief of lead-2 (v3, lead):
 
 What the next lead needs.
+
+## Open threads
+
+### Waiting on the user
+- Which colour the button gets (idea 12).
+
+### Under way
+- The header's fix, in review (XX-7).
+
+## Last message to the user
+
+Two colours would work:
+
+## Blue
+It's the one the header has.
+
+Which one do you want?
 
 === start-first reads=lead
 /jira-sdlc:lead ABCD-1234

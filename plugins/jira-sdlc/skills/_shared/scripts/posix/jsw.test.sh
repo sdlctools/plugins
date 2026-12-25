@@ -409,6 +409,8 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/v1/agent/lead/handover/" and m == "PUT":
             if token != "tok-lead":
                 return self.send(403, {"error": "manager-1 is a manager: a handover is the lead conversation's"})
+            if len(body["text"].encode()) > 100000:
+                return self.send(400, {"error": "the brief is too long for the next lead's start command: …"})
             return self.send(200, {"session": "lead-1", "handover": {"version": 1, "how": "lead", "text": body["text"]}})
         # JSW-62: a project's jobs. Job 5's state is CONFIG["job"] (planning until a test says otherwise); job 6 refuses.
         if p == "/api/v1/jobs/kinds/":  # JSW-63
@@ -1039,6 +1041,12 @@ eq "it PUTs the brief, byte for byte" '{"text":"The user wants blue.\nNext: the 
 eq "with the lead's token and conversation" '["PUT","Bearer tok-lead","conv-A"]' "$(last -c '[.method, .auth, .conversation]')"
 printf 'from stdin' | J lead handover --body-file - >"$OUT" 2>"$ERR"; rc "the brief from stdin -> 0" 0 $?
 eq "stdin's brief" '"from stdin"' "$(last -c .body.text)"
+# Backlog 992: no size to fit here; a brief longer than one argument can carry (131,072 bytes) still reaches the app,
+# whole, which says why it can't be stored.
+{ printf 'it'\''s "quoted" é\n'; head -c 140000 /dev/zero | tr '\0' b; } > "$TMP/long.md"
+run lead handover --body-file "$TMP/long.md"; rc "a 140,000-byte brief reaches the app -> 5, the app's refusal" 5 $?
+eq "whole" 140016 "$(last -r '.body.text | length')"
+has "the app's reason is relayed" "too long for the next lead's start command" "$(cat "$ERR")"
 run lead handover --text "x" --body-file "$TMP/brief.md"; rc "two briefs -> 2" 2 $?
 run lead handover --text "   "; rc "an empty brief -> 2" 2 $?
 run lead handover; rc "no brief -> 2" 2 $?

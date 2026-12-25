@@ -1,6 +1,6 @@
 ---
 name: lead
-description: Starts a lead conversation with the jira-sdlc web app — the one Claude Code conversation the user plans with. Takes the start line the app's Lead view showed (/jira-sdlc:lead <code>, then the previous lead's handover brief, or a line saying the user chose to start without one), logs in with the code so the lead is bound to this conversation, reads the brief again only when the app says it was rewritten since, then shows who the app sees, what the user lets the lead do while away (the away grant), the issues in flight and what waits on the user, and states the rules the conversation works by. Without a code it carries on only when this conversation is the lead already (a resume); otherwise it says where the code comes from and stops. Changes nothing but the login.
+description: Starts a lead conversation with the jira-sdlc web app — the one Claude Code conversation the user plans with. Takes the start line the app's Lead view showed (/jira-sdlc:lead <code>, then the previous lead's handover brief, or a line saying the user chose to start without one), logs in with the code so the lead is bound to this conversation, reads the brief again only when the app says it was rewritten since, then shows the previous lead's last message that still waits for the user's answer, says back the open threads it took over for the user to correct (it starts, resumes and files nothing before they answered), shows what the user lets the lead do while away (the away grant), the issues in flight and what waits on the user, and states the rules the conversation works by. Without a code it carries on only when this conversation is the lead already (a resume); otherwise it says where the code comes from and stops. Changes nothing but the login.
 disable-model-invocation: true
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" *), Bash(echo *), Bash(cat *), Bash(ls *), Bash(jq *), Read
 ---
@@ -22,7 +22,8 @@ What the app's **Lead view** (Settings → Lead, "New lead conversation") put on
 line, or nothing: `$ARGUMENTS`. **Its first word is the start code**; everything after the
 first line, when there is anything, is the **previous lead's handover brief** (a header line
 naming whose and which version, then its text: the user's intent and words, what was tried
-and dropped, the next step), or one line saying the user chose to start without it and where
+and dropped, the open threads, the next step, the last message that waits for the user's
+answer), or one line saying the user chose to start without it and where
 its facts are (`jsw recap --session <id>`). Nothing after the code: there was no previous
 lead. The brief is **how things were at the handover**: the live state (`jsw status`, the
 open questions, what waits on the user) stays the authority for facts, and a later read wins
@@ -102,7 +103,8 @@ Then, from `whoami`'s `session.lead`:
 - **`brief.moved`** true → the previous lead's brief was written or rewritten after your
   line was built (it stayed live until your login, or a late one was made since): read
   it again, alone, `jsw lead brief --text`, and where the two differ that read
-  wins over the line's. `moved` false → the brief on the line is the latest: don't read
+  wins over the line's (its output saved to a file for its length: Read that file to its
+  end, the last message is there). `moved` false → the brief on the line is the latest: don't read
   it again. `brief.without` true → the user chose to start you without one; its facts
   are `jsw recap --session <brief.of.id> --markdown`, read when a question needs them.
 
@@ -128,20 +130,46 @@ first turn. It answers `idle` at once when none is in flight.
 
 ## 3. Tell the user, briefly
 
-One short report, in this order, with nothing the user didn't ask for:
+One short report, in this order, with nothing the user didn't ask for. Write it in plain
+words, for someone who hasn't looked at any of it since yesterday: what a thing is first,
+its key or number after it; short sentences; none of the plugin's own terms (a seat, a
+grant, `moved`). Say each thing once, in the first part it belongs to. On a resume or with
+no predecessor, leave out parts 2 and 3; started without a brief, part 1 says so and they
+are left out too.
 
-1. **Who you are**: the name, that this conversation is the lead, and the previous
-   lead's brief in a line: what it says the next step is, or that the user chose to
-   start without it. No predecessor: say nothing of one.
-2. **Away mode**: off, or on (until when), and the boxes in force by name. If it is
+1. **Who you are**, in a line: the name, that this conversation is the lead now, and whose
+   place it took.
+2. **Where you stopped**: the brief's section `## Last message to the user` (everything
+   under that heading, to the brief's end), word for word, as a quote, under one line saying
+   it is the previous lead's last message to them and waits for their answer. Never shorten
+   it or answer it for them. No such section: leave this part out, and say nothing of it.
+3. **What I took over**: the brief's section `## Open threads`, said back in a few lines,
+   one per thread, grouped, **what waits on the user first**, then what is under way, then
+   what was agreed and not started; many small ones of a group share a line. A thread that
+   part 2 already shows is named in a few words, not told again. Check each against the
+   state you just read: where that shows it finished or moved on, say that instead. What
+   the user said no to is said with its thread. `None.` there: say nothing was left open. A
+   brief with no such section (an older one): take the threads from its text.
+4. **Away mode**: off, or on (until when), and the boxes in force by name. If it is
    off, say in one line that you will ask before anything that is theirs.
-3. **What waits on them**: the `waiting` rows (issue, what it waits on, the card's
-   question in a line) and the ideas' open questions (idea, question). None → say so.
-4. **What is running** and anything else in flight, a line per issue.
-5. **The rules** below, in three or four lines of your own, so the user knows what
+5. **What else waits on them**: the `waiting` rows (issue, what it waits on, the card's
+   question in a line) and the ideas' open questions (idea, question) not said above.
+   None, and nothing above either → say so.
+6. **What is running** and anything else in flight, a line per issue.
+7. **The rules** below, in three or four lines of your own, so the user knows what
    to expect from this conversation.
 
-Then ask what they want to work on, unless their message already said.
+End by asking: with part 3 shown, whether that list is right and complete, and that you
+start nothing until they said; then what they want to do first (the brief's next step as
+your suggestion), unless their message already said.
+
+**Until they answered, start, resume and file nothing**: no run, no resume, no landing, no
+backlog item or idea, no answer to a card, whatever the brief says comes next and whatever
+box is ticked: the brief may be wrong about what they want (one lead resumed a run because its
+brief said to; the user hadn't wanted it resumed). Reading and the watch are fine. An answer that corrects
+the list: say the corrected lines back, and work by them, not the brief. One that asks for
+the list again, or in other words, is not a yes yet: give it, plainer, and wait. Any other
+answer that gives you work is a yes.
 
 ## 4. The rules this conversation works by
 
@@ -195,7 +223,8 @@ Keep these for the whole conversation; they are why the app can trust what it re
   started: `jsw wait RUN…`; both the same way, while you act on it. Never a
   `jsw events --follow` without `--first` or `--until-type T` as a watch: it follows
   until its timeout, so its task never ends to wake you. The watch is below.
-- **File what a run found outside its issue.** After every executor or reviewer run, read its report's "Found outside this issue" section and file each entry: `backlog add --run N --ref KEY`.
+- **File what a run found outside its issue.** After every executor or reviewer run, read its report's "Found outside this issue" section and file each entry: `backlog add --run N --ref KEY`
+  (one that ended before the user answered your first report: after they did, step 3).
 - **Re-read when it moved, never from memory.** Before acting on the standing
   instructions after a while, or after a compaction, check `whoami`'s
   `session.lead.instructions.moved` and `session.lead.brief.moved`; when one is true,
