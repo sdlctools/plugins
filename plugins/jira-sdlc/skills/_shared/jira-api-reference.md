@@ -790,9 +790,42 @@ one (JSW-56); the lifecycle's skills never do.
 - **The app**: `JSW_URL` (default `http://127.0.0.1:8590`), or `--url` before the
   command. Every call first reads `GET status/version/` and stops (exit `7`) when
   the app's API or events version isn't the one this `jsw` speaks.
+
+- **Signing in by a link** (backlog 49), the usual way for any session but the lead:
+  nothing is copied. Two commands, because a session can't show a command's output
+  while it still runs:
+
+  1. `jsw login --request [--label L] [--scopes S,…] [--lane KEY,…] [--hours H]` prints
+     `{link, check, scopes, hours, …}` and ends at once. **Show the user the link and the
+     check code in the chat.** With no options it asks for `read`, `run` and `answer`,
+     for 12 hours.
+  2. `jsw login --wait`, in the background (`run_in_background`), ends when the user
+     answers: `0` signed in, the token kept as a start code's is; `8` they denied it;
+     `9` nobody answered in ten minutes. It waits out a lost connection and a restart
+     of the app.
+
+  In a terminal, `jsw login --request --wait` does both (the link on stderr). The user
+  allows it in the app, signed in, on the link's page, with the same rights or fewer;
+  they compare the check code there with the one you showed, so never leave it out.
+
+  - **What it can't give**: the lead's role, `plan`, `merge` or a station's. The
+    lead has its own start line.
+  - **Before the end**: `whoami` has `session.ends_in_s` and `ends_soon`, and in a
+    session's last half hour (its last quarter, when it was made for under two hours)
+    every command says so on stderr. `jsw login --request --again` asks for the same
+    label, rights, lane and hours, before the end or after a `3`; the new session keeps
+    the runs of the one before it, which ends when the new one signs in (in a plain
+    terminal, with no conversation, the old one goes on to its own end). Rights a
+    request can't give are left out, and named in `left_out`.
+  - **The link's address** is the app's own. When the user's browser reaches the app
+    elsewhere (the far end of an SSH tunnel), name that address once, `--web http://localhost:18790` or `JSW_WEB_URL`: it is remembered per app URL
+    (`--web app` forgets it).
+  - Only this computer can ask. A command through an SSH tunnel to it counts as this
+    computer: the app can't tell them apart, and its page says so.
+
 - **Identity**: `jsw login --code <start code>` trades a start code (the app's
-  Settings → Agents; the lead's from Settings → Lead) for the agent session's bearer
-  token, kept `0600` in
+  Settings → Agents; the lead's from Settings → Lead) instead. Either way the agent
+  session's bearer token is kept `0600` in
   `${XDG_CONFIG_HOME:-~/.config}/jira-sdlc/jsw/<the URL>.<conversation id>.json` (a
   `0700` folder); `JSW_TOKEN` overrides the file. The token is never printed. What
   the session may do is its scopes', and the app refuses the rest with its reason.
@@ -800,6 +833,7 @@ one (JSW-56); the lifecycle's skills never do.
   (the lead's, a manager's when its start code ticks it, never a station's); a job's
   start, cancel, retry and resume are `plan` (the lead's); and an issue-less `run` is
   refused to a session with a lane.
+
 - **One conversation, one identity** (JSW-55). The conversation id is
   `CLAUDE_CODE_SESSION_ID`, which Claude Code sets in its shell. `jsw` sends it on
   every call (the `X-Jsw-Conversation` header, the login included), the app binds
@@ -809,6 +843,7 @@ one (JSW-56); the lifecycle's skills never do.
   token of its own until it logs in, and never acts as this one. `logout` forgets
   this conversation's token only. The file of the layout before JSW-55
   (`<the URL>.json`, one per URL) is never read.
+
   - **Outside a conversation** (no `CLAUDE_CODE_SESSION_ID`: a plain terminal,
     another assistant) the file is `<the URL>.no-conversation.json` and the session
     is bound to none: a manager's or a station's code works there, a lead's is
@@ -820,6 +855,7 @@ one (JSW-56); the lifecycle's skills never do.
     `--fork-session` starts a new id, so the fork has no token and isn't the lead:
     it needs a start code of its own, and for the lead that is a handover (a new
     lead conversation from Settings → Lead).
+
 - **The lead conversation** is made in the app's Lead view and started with the line
   it shows (JSW-56, JSW-59: `claude --plugin-dir … --append-system-prompt '<the standing instructions>' '/jira-sdlc:lead <code>` + newline + `<the previous lead's handover brief>'`;
   the `lead` skill runs the login, then reads the brief again with `lead brief` when it moved). One is
@@ -827,6 +863,7 @@ one (JSW-56); the lifecycle's skills never do.
   that names the handover. It has no expiry, shares the seat with the user (its
   `plan` writes need nothing taken) and is recorded under its own name
   (`lead-3 for admin`).
+
 - **Away mode** is what the user lets the lead do in their place: `whoami`'s
   `session.away` is the grant as it stands now, `{on, until, ended, boxes, in_force}`; `in_force` lists the boxes usable this moment (`merge`, `done`,
   `wipe`, `approve`, `answer`, `permission`, `land-story`: a story's landing into its base, JSW-73). Read it there before an action a box
@@ -836,6 +873,10 @@ one (JSW-56); the lifecycle's skills never do.
 ```
 jsw [--url URL] <command>
 
+  login --request [--label L] [--scopes S,…] [--lane KEY,…] [--hours H] [--again] [--web URL|app] [--wait]
+                                             POST agent/requests/: a link and a check code for the user
+  login --wait                               POST agent/requests/state/ until it is answered, then
+                                             POST agent/requests/collect/ (the token, once)
   login --code CODE · logout · whoami · version
   status [--project SLUG]                    GET active/
   issue KEY                                  GET issues/KEY/work/
@@ -1246,7 +1287,9 @@ jsw [--url URL] <command>
     resumes by itself; `job show`'s `paused` says until when.
 
 - Exit codes: `0` ok · `1` unexpected · `2` usage · `3` auth (401) · `4` not found ·
-  `5` refused, with its reason · `6` the app unreachable · `7` a version mismatch.
+  `5` refused, with its reason (a 429, too many calls, too) · `6` the app unreachable ·
+  `7` a version mismatch · `8` the user denied the sign-in · `9` a sign-in request
+  nobody answered.
   Tests: `jsw.test.sh`, against a stub server.
 
 ### A run's environment
@@ -1278,6 +1321,7 @@ members test. A change to one of these is a change to both members, made in one 
 | -- | -- | -- |
 | `jsw.sh` (JSW-43), the other way round: a session's command over the app's API, for each call below | its handshake: `GET status/version/`, `{api, events}`; every call stops (exit 7) unless both are the ones it speaks (`JSW_API`, `JSW_EVENTS` in `jsw.sh`). A refusal (400, 403, 409) is `{"error": reason}`, exit 5; 401 exit 3; 404 exit 4 | where the app serves it: `core/version.py` (`API_VERSION`), `core/events.py` (`EVENTS_VERSION`) |
 | `jsw.sh login --code C`, `whoami`, the conversation's id on every call (JSW-55) | `POST agent/exchange/` `{code}` → `{token, session}` (the token kept `0600` in `<config>/jira-sdlc/jsw/<URL>.<conversation id>.json`, a file per app URL and conversation, never printed; `<URL>.no-conversation.json` outside one; the per-URL file of before is never read), then `Authorization: Bearer` on every call. **Every call, the exchange included, carries `X-Jsw-Conversation: <CLAUDE_CODE_SESSION_ID>`** (none outside Claude Code): the app binds the session to it at the exchange (`session.conversation_id`) and answers a bound session's token from another conversation, or from none, with a 401 whose reason names the bound one (`lead-3 is bound to conversation <id>: this call comes from …`; `jsw` exit 3). A lead's code is refused (403) without the header, unused. `claude --resume` / `--continue` keep the id (checked on 2.1.332), `--fork-session` doesn't. `GET agent/me/`: `{kind, name, session}`; a lead's `session.away` is its away grant as it stands now, `{on, until, ended, boxes: {merge, done, wipe, approve, answer, permission}, in_force, set_by, set_at}`, read there by the lead before each action a box gates, never from memory | `core/agent_views.py`, `core/agents.py` (`exchange`, `session_for_token`, `conversation_of`, `away`), `core/actors.py`, `core/front_door.py` |
+| `jsw.sh login --request`, `login --wait` (backlog 49; `contracts/jsw-api.txt`, `login-request`) | `POST agent/requests/` `{label?, scopes?, lane?, hours?, again?, replaces?}` → 201 `{request: {id, check, label, scopes, lane, hours, left_out, expires_at, minutes, path, web}, secret}`: from loopback only (403), 10 a minute (429), five waiting at most (409), refused to the live lead's conversation (409). The link is `web` + `path` and is not enough for the token; `secret` is, kept `0600` in `<URL>.<conversation id>.request`, never printed. `POST agent/requests/state/` `{secret, wait}` (0-25 s) → `{state}`: `pending`, `allowed`, `denied`, `ended`, `collected`, never the token; `POST agent/requests/collect/` `{secret}` → 201 `{token, session}` once, from the conversation that asked (409 else). The user's side is staff only, by session and CSRF: `GET agent/requests/`, `GET agent/requests/<id>/`, `POST …/<id>/allow/` `{scopes?, hours?}` (less, never more), `POST …/<id>/deny/`. Near a session's end every answer to it carries `X-Jsw-Ends-In: <seconds>` | `core/login_request_views.py`, `core/login_requests.py`, `core/front_door.py` |
 | the lead conversation (JSW-55): the app's Lead view (Settings → Lead) and the plugin's `/jira-sdlc:lead <code>` | the view makes one at `POST agent/lead/` (staff) `{without_brief?}` → `{session, code, command}`, `command` the start line (JSW-56, below), shown once; **the gate** (JSW-59): while the predecessor has no brief, a 409 naming it and the ways on (its `/jira-sdlc:handover`, a late one), unless `without_brief: true` (the user's explicit choice, kept on the row); `GET agent/lead/` is the view (`lead`, `waiting`, `past`, `boxes`, `instructions`, `predecessor` with `handover`, `handover_run` and `brief_budget`; each lead's `start_brief` `{of, version, without}`), `PUT agent/lead/away/` `{on?, boxes?, until?}` the user's away grant (staff only: an agent, the lead included, is refused). The skill runs `jsw.sh login --code` (exit 0: bound, and the previous lead ended in the same transaction, its token from then on a 401 naming the handover; 5: the code used, expired, or exchanged outside a conversation), then reads `whoami` (`session.role` `lead`, `state`, `conversation_id`, `away`), `status` (`rows[].group`, `waiting_on`, `latest_run`) and `backlog idea question list`; without a code it goes on only when `whoami` says this conversation is the live lead. A lead has every scope, no lane, no expiry (`expires_at` null); its `plan` writes need no seat taken and the staff session is never refused. What a box gates is refused with a reason naming the box (403), and each use is an `agent.away_used` event | `core/agents.py` (`create_lead`, `exchange`, `set_away`, `lead_payload`, `AWAY_BOXES`), `core/lead_start.py` (`starting_with`, the gate), `core/actors.py` (`_check`, `actor_allows`), `core/agent_views.py` (`LeadView`, `LeadAwayView`); the plugin's `skills/lead/SKILL.md` |
 | the lead's start line (JSW-56, JSW-59) | `command`, built by `core.lead_start.start_line`: `claude --plugin-dir '<JSW_PLUGIN_ROOT>' --append-system-prompt '<the standing instructions>' '/jira-sdlc:lead <code>` + newline + `<the predecessor's brief>'`, each argument in single quotes, each `'` as `'\''`, newlines kept; no instructions → no `--append-system-prompt`. The brief is the predecessor's (the live lead when the code is made, else the latest that started) latest version when the code is made, after a header line, `Handover brief of <label> (v<N>, <how>):`, then a blank line and its text; never in the system prompt, and no recap on the line. No predecessor → nothing after the code; started without a brief by the user's choice → one line, `The user chose to start without <label>'s handover brief: it has none. Its facts:` and the recap's command, `jsw recap --session <id>`, in backticks. The skills' names are the contract: `/jira-sdlc:lead` reads its arguments' first word as the code and the rest as the brief (naming `$ARGUMENTS` once: measured on Claude Code 2.1.332, the arguments reach the model once in the command message plus once per placeholder, or once in an appended `ARGUMENTS:` line with none), `/jira-sdlc:handover` is what a handover run starts | `core/lead_start.py` (`start_line`, `line_for`, `starting_with`, `brief_text`, `without_line`, `LEAD_SKILL`, `HANDOVER_SKILL`); the plugin's `skills/lead/SKILL.md` |
 | `jsw.sh lead instructions [--text]`, and `whoami`'s `session.lead` (JSW-56) | `GET agent/lead/instructions/` (anyone): `{version, text, by, at, versions}`; `PUT` `{text}` staff only (a new version; 409 for the current text; an agent, the lead included, 403). `whoami`'s lead session carries `lead: {instructions: {started, current, moved}, handover: {version, how, at} \| null, brief: {of: {id, label} \| null, started, current, moved, without}}` (JSW-59: the brief it started with in place of `recap_of` / `recap_cut`; `started` the version its line carried, `current` the predecessor's latest, `moved` true when they differ, `without` the user started it without one): the lead reads the instructions again when theirs moved, and the brief alone (`jsw.sh lead brief [--of ID] [--version N] [--text]`, `GET agent/lead/<id>/brief/`, read scope: `{lead, version, text, how, by, at, run, chars, budget, versions}`, 404 when it has none) when its `moved`, and after a compaction | `core/lead_start.py` (`save_instructions`, `instructions_state`, `brief_state`, `brief_payload`), `core/agents.py` (`payload`, `_lead_start`), `core/agent_views.py` (`LeadInstructionsView`, `LeadBriefView`) |
