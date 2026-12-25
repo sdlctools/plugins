@@ -422,6 +422,29 @@ login_request_reads() {
   grep -qF '[Xx]-[Jj][Ss][Ww]-[Ee][Nn][Dd][Ss]-[Ii][Nn]:' "$f" && echo 'header X-Jsw-Ends-In'
 }
 contract_run jsw-api login-request login_request_reads
+# Backlog 992: the lead's open threads, each route, what it sends and what the help and the lead skill say it answers (a
+# line only when its literal is there).
+lead_threads_reads() {
+  local f="$P/jsw.sh" s="$P/../../../lead/SKILL.md" three=0
+  grep -qF '_call GET "$base/${status:+?status=$(_enc "$status")}"; _out' "$f" && grep -qF 'local base=/api/v1/agent/lead/threads ' "$f" \
+    && echo 'GET /api/v1/agent/lead/threads/?status=<status>'
+  grep -qF "if (.changed | length) > 0 then .mark // empty" "$f" && grep -qF '{threads, counts, changed, mark}' "$f" \
+    && grep -qF '`text`, `waits_on`' "$s" && grep -qF '`may_be_finished`' "$s" \
+    && echo 'reads .threads[].id .threads[].text .threads[].waits_on .threads[].link .threads[].may_be_finished .counts .changed .mark'
+  grep -qF '_request POST "$base/seen/" "{\"mark\": $mark}"' "$f" \
+    && printf '%s\n' 'POST /api/v1/agent/lead/threads/seen/' 'sends .mark' 'reads .unread'
+  grep -qF -- '--text|--ref) body=$(_put "$body" "${1#--}" "$2")' "$f" && grep -qF -- '--waits-on)   body=$(_put "$body" waits_on "$2")' "$f" && three=1
+  grep -qF '_call POST "$base/" "$body"' "$f" && [ "$three" = 1 ] \
+    && printf '%s\n' 'POST /api/v1/agent/lead/threads/' 'sends .text .waits_on .ref' 'reads .id .status'
+  grep -qF '_call PATCH "$base/$id/" "$body"' "$f" && [ "$three" = 1 ] \
+    && printf '%s\n' 'PATCH /api/v1/agent/lead/threads/<id>/' 'sends .text .waits_on .ref' 'reads .id .status'
+  grep -qF '_call POST "$base/$id/close/" "$body"; _out' "$f" && grep -qF -- '--ending)      body=$(_put "$body" ending "$2")' "$f" \
+    && printf '%s\n' 'POST /api/v1/agent/lead/threads/<id>/close/' 'sends .ending' 'reads .id .status .ending'
+  grep -qF '_call POST "$base/$1/reopen/" '"'{}'"'; _out' "$f" \
+    && printf '%s\n' 'POST /api/v1/agent/lead/threads/<id>/reopen/' 'reads .id .status'
+  grep -qF '[Xx]-[Jj][Ss][Ww]-[Tt][Hh][Rr][Ee][Aa][Dd][Ss]-[Cc][Hh][Aa][Nn][Gg][Ee][Dd]:' "$f" && echo 'header X-Jsw-Threads-Changed'
+}
+contract_run jsw-api lead-threads lead_threads_reads
 # Jobs version 2: each machine verb's route, what it sends and what it reads (a line only when its literal is there; a
 # job the app answers is printed whole, so its keys are the ones machine wait reads and the help names).
 machine_reads() {
