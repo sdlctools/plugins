@@ -172,9 +172,13 @@ usage: jsw.sh [--url URL] <command>
   lead thread list [--status open|closed|all]
                                         the lead's open threads: what was agreed with or promised to
                                         the user, isn't finished, and no other record says; the
-                                        user's first. {threads, counts, changed, mark}: changed is
-                                        what the user did to them since the live lead last listed
-                                        them, and its listing them counts as having read it
+                                        user's first. {changed, threads, counts}: changed is what the
+                                        user did to them that the live lead hasn't confirmed reading,
+                                        each with its number. Listing marks nothing read
+  lead thread read N...                 the live lead has read these changes of the user's: each N a
+                                        `number` of changed, all of them or none (a number that isn't
+                                        an unread change is refused). Until then its edit, close and
+                                        reopen of that thread are refused, with the user's words
   lead thread add (--text T | --text-file F) --waits-on user|lead|WHAT [--ref R]
                                         a new one, in a sentence or two; WHAT: what else it waits
                                         on, in words; R: what it hangs on, one of KEY, idea:ID,
@@ -419,7 +423,7 @@ _ready() {   # [nohandshake]
 }
 
 # What the app says on an answer beside its body, said once, after the command: the session is near its end
-# (X-Jsw-Ends-In, seconds); to the live lead, the user changed its open threads (X-Jsw-Threads-Changed, how many).
+# (X-Jsw-Ends-In, seconds); to the live lead, the user changed open threads and it hasn't confirmed reading that (X-Jsw-Threads-Changed, how many).
 _say_end() {
   local line s="" n=""
   [ -f "$RHDR_FILE" ] || return 0
@@ -428,7 +432,7 @@ _say_end() {
       [Xx]-[Jj][Ss][Ww]-[Tt][Hh][Rr][Ee][Aa][Dd][Ss]-[Cc][Hh][Aa][Nn][Gg][Ee][Dd]:*) n=${line#*:}; n=${n//[^0-9]/} ;;
     esac
   done <"$RHDR_FILE"
-  [ -z "$n" ] || printf 'jsw: the user changed the open threads (%s): read them now, jsw lead thread list\n' "$n" >&2
+  [ -z "$n" ] || printf 'jsw: the user changed the open threads (%s not confirmed read): jsw lead thread list shows them under changed; go by them, then confirm them, jsw lead thread read N...\n' "$n" >&2
   [ -n "$s" ] || return 0
   printf 'jsw: this session ends in %s min: ask again in time, jsw login --request --again\n' "$(( s / 60 ))" >&2
 }
@@ -465,7 +469,7 @@ _request() {
 _reason() {
   jq -r 'if type == "object" then (.error // .detail // (to_entries | map("\(.key): \(.value
           | if type == "array" then map(tostring) | join(" ") else tostring end)") | join("; ")))
-         else tostring end' "$RESP_FILE" 2>/dev/null | head -c 2000
+         else tostring end' "$RESP_FILE" 2>/dev/null | head -c 8000   # a refusal may show a whole thread, in letters of 2 bytes or more
 }
 _is_json() { jq -e . "$RESP_FILE" >/dev/null 2>&1; }
 _fail() {
@@ -1440,17 +1444,18 @@ cmd_recap() {
 
 # lead thread … (backlog 992): the open threads the app keeps for the lead's seat. Contract: jsw-api, `lead-threads`.
 _lead_thread() {
-  local base=/api/v1/agent/lead/threads verb="${1-}" id="" body='{}' status="" k v mark; shift || true
+  local base=/api/v1/agent/lead/threads verb="${1-}" id="" body='{}' status="" k v; shift || true
   case "$verb" in
     list)
       while [ $# -gt 0 ]; do
         case "$1" in --status) [ $# -ge 2 ] || usage; status="$2"; shift 2 ;; *) usage ;; esac
       done
-      _call GET "$base/${status:+?status=$(_enc "$status")}"; _out
-      # The live lead has read what the user changed, now that it is printed: up to this answer's mark, so a change
-      # made meanwhile is told again. One that fails tells it again too: never a lost change.
-      mark=$(jq -r 'if (.changed | length) > 0 then .mark // empty else empty end' "$RESP_FILE")
-      [ -z "$mark" ] || _request POST "$base/seen/" "{\"mark\": $mark}" || : ;;
+      # Printing it isn't the lead reading it (the output may be cut, or go nowhere): only `read` below says that.
+      _call GET "$base/${status:+?status=$(_enc "$status")}"; _out ;;
+    read)
+      [ $# -ge 1 ] || die "$EX_USAGE" "lead thread read needs the changes' numbers: lead thread list has them, under changed"
+      for v in "$@"; do _int N "$v"; done
+      _call POST "$base/read/" "$(jq -nc '{changes: ($ARGS.positional | map(tonumber))}' --args "$@")"; _out ;;
     add|edit)
       if [ "$verb" = edit ]; then [ $# -ge 1 ] || usage; id="$1"; shift; _int ID "$id"; fi
       while [ $# -gt 0 ]; do

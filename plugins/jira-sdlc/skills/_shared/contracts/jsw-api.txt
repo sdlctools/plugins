@@ -1,7 +1,7 @@
 # contract: jsw-api
 # kind: script
 # source: skills/_shared/scripts/posix/jsw.sh
-# parser: core/version.py (API_VERSION), core/events.py (EVENTS_VERSION), core/agent_views.py (AgentRunsView), core/setup_runs.py (queue_run's run.queued), core/landing.py (agent_landings, landing_payload, queue_landing's landing.queued), core/views.py (LandingDetailView, IssueMergeView), core/playground_chat.py (read, turn_payload; core/views.py's PlaygroundChatView), core/playground_agents.py (link; core/views.py's PlaygroundAgentsView), core/backlog_views.py (ProjectBacklogActions; core/backlog.py's edit, merge, reject, reopen, done_by_issue, item_payload), core/machine_job_views.py (row, detail, machine_payload), core/setup_views.py (run_relink; core/setup_runs.py's relink, detail; core/run_subagents.py), core/login_request_views.py (core/login_requests.py's ask, state_of, collect), core/front_door.py (X-Jsw-Ends-In, X-Jsw-Threads-Changed), core/lead_threads.py (add, edit, close, reopen, seen, listing; core/agent_views.py's LeadThreads views)
+# parser: core/version.py (API_VERSION), core/events.py (EVENTS_VERSION), core/agent_views.py (AgentRunsView), core/setup_runs.py (queue_run's run.queued), core/landing.py (agent_landings, landing_payload, queue_landing's landing.queued), core/views.py (LandingDetailView, IssueMergeView), core/playground_chat.py (read, turn_payload; core/views.py's PlaygroundChatView), core/playground_agents.py (link; core/views.py's PlaygroundAgentsView), core/backlog_views.py (ProjectBacklogActions; core/backlog.py's edit, merge, reject, reopen, done_by_issue, item_payload), core/machine_job_views.py (row, detail, machine_payload), core/setup_views.py (run_relink; core/setup_runs.py's relink, detail; core/run_subagents.py), core/login_request_views.py (core/login_requests.py's ask, state_of, collect), core/front_door.py (X-Jsw-Ends-In, X-Jsw-Threads-Changed), core/lead_threads.py (add, edit, close, reopen, confirm, listing; core/agent_views.py's LeadThreads views)
 # checked-by: scripts/check-contracts.sh
 # what: the other way round (JSW-43): jsw.sh is a session's command over the app's API, and the app serves it. Every
 # call first reads `GET status/version/`, `{api, events}`, and stops (exit 7) unless both are the ones jsw.sh speaks
@@ -50,10 +50,13 @@
 # `lead-threads` (backlog 992) is `lead thread …`: the open threads the app keeps for the lead's seat, what was agreed with
 # or promised to the user and no other record says. Listing is the read scope's, writing the plan scope's (the live lead;
 # the user writes on the Lead page). `waits_on` is `user`, `lead` or what else in words; `ref` what it hangs on, "" for
-# nothing. `may_be_finished`: that is done, which the app says and never acts on. `changed` is what the user did since the live
-# lead last read them, `[{id, change, status, text, ending}]`, `change` `added`, `edited`, `closed` or `reopened`; `mark`
-# is null but for the live lead, whose jsw sends it back (`seen/`) once it has printed changes. The header is on every
-# answer to the live lead while there are some, how many; jsw says it on stderr. An app without the route answers 404 (exit 4).
+# nothing. `may_be_finished`: that is done, which the app says and never acts on. `changed`, the answer's first key, is what the
+# user did that the live lead hasn't said it has read, `[{number, id, change, status, text, waits_on, ref, ending}]`, `change`
+# `added`, `edited`, `closed` or `reopened`. Listing marks nothing: the live lead confirms the ones it read by their
+# `number` (`read/`), all of them or none (409 when one isn't an unread change: read already, or the user changed that
+# thread again, which gives it a new number). Until then its own edit, close and reopen of that thread are a 409 whose
+# reason shows the user's change. The header is on every answer to the live lead while there are some, how many; jsw says
+# it on stderr. An app without the route answers 404 (exit 4).
 # `machine` is jobs version 2 (`machine …`): the machines with what each starts as, a job started on one (the plan scope),
 # read, its card answered (by the user, or `relayed`: a session's own answer is 403), cancelled and retried; `machine
 # wait` reads the job again after each of its own events (MachineJob:<id>), of which every step is one. `status` is
@@ -140,10 +143,10 @@ exit=0
 
 === lead-threads
 GET /api/v1/agent/lead/threads/?status=<status>
-reads .threads[].id .threads[].text .threads[].waits_on .threads[].link .threads[].may_be_finished .counts .changed .mark
-POST /api/v1/agent/lead/threads/seen/
-sends .mark
-reads .unread
+reads .changed[].number .changed[].id .changed[].change .threads[].id .threads[].text .threads[].waits_on .threads[].link .threads[].may_be_finished .counts
+POST /api/v1/agent/lead/threads/read/
+sends .changes
+reads .read .unread
 POST /api/v1/agent/lead/threads/
 sends .text .waits_on .ref
 reads .id .status

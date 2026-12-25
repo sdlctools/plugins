@@ -101,7 +101,12 @@ itself; never set `CLAUDE_CODE_SESSION_ID`, `JSW_TOKEN` or a token file by hand.
    go through this conversation against it: `lead thread add --text "…" --waits-on user|lead|"…" [--ref KEY|idea:N|item:N|run:N|address]`
    for what it lacks, `lead thread edit ID …` where the words or whose turn it is are old,
    `lead thread close ID --ending "…"` for what is finished. In doubt whether one is: leave it open,
-   the next lead asks. Exit `4` (an app from before it kept them): write the threads in the brief,
+   the next lead asks.
+   **What the user changed** (`changed`, each with its `number`) is confirmed only when you acted on it:
+   `lead thread read N…` for a change you went by, here or earlier. One you can't act on any more
+   (it asks for work, an answer or a look you won't get to) **you leave unread**, and its thread as it
+   is: the next lead is then told of it as the user's change, which a confirmed one no longer is. Your
+   writes on such a thread are refused, rightly; say in the brief what you know of it. Exit `4` (an app from before it kept them): write the threads in the brief,
    in the section *mode=late* describes, all of them.
 
 3. **Write the brief to a file of this conversation's own**, `<BRIEF>` below:
@@ -120,7 +125,7 @@ itself; never set `CLAUDE_CODE_SESSION_ID`, `JSW_TOKEN` or a token file by hand.
    `5` (refused) → relay the reason as printed and stop; don't retry another way.
 
 4. **End with the brief itself** as your final message, after one line saying it was
-   stored (its version) and what you added to or closed on the list of threads, so the user sees exactly what the next lead will read.
+   stored (its version) and what you added to or closed on the list of threads, and which changes of the user's you left unread for the next lead, so the user sees exactly what the next lead will read.
 
 Nothing else: no code, no run, no new lead. The user makes the next lead in Settings →
 Lead, which holds the new code until this brief exists, and its start line carries it.

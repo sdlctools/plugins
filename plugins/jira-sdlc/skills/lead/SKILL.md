@@ -90,8 +90,7 @@ about to end (`jsw login --request --again`, run there).
 
 ## 2. Read where things stand
 
-Four reads, which can go in one message (none changes anything; the last tells
-the app you have read what the user changed on it):
+Four reads, which can go in one message (none changes anything):
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" whoami                     # who the app sees, the away grant, what you started with
@@ -128,8 +127,10 @@ Then, from `whoami`'s `session.lead`:
 - **The open threads** (step 4's *Threads* says what one is) — `threads`, the user's first:
   `text`, `waits_on` (`user`, `lead`, or what else in words), `link` (what it hangs on, with
   its status), `may_be_finished` (that is done: the thread itself may be, look before you
-  say so). `changed`: what the user did to them since a lead last read them, closed ones too.
-  Exit `4`: an app from before it kept them; the brief's text has them.
+  say so). `changed`, first in the answer: what the user did to them that no lead has said it
+  read, closed ones too, each with its `number`, `id`, `change` and the thread's words. Read
+  every one; you confirm them once the user answered your report (step 4's *Threads*), and
+  until then `jsw` goes on saying they are there. Exit `4`: an app from before it kept them; the brief's text has them.
 
 Then arm **the watch** (the block at the end of step 4, its first time, with
 `run_in_background`) before you report: `--mine` is the lead seat's, so the runs an
@@ -159,7 +160,7 @@ you show part 2 from it like any other lead.
    words, not told again. Check each against the state you just read: where that shows it
    finished or moved on, or it `may_be_finished`, say that, and that you will close it if they
    agree. What the user said no to is said with its thread. What the user changed on the list
-   (`changed`) is said as theirs, in a line. No thread: say nothing was left open.
+   (`changed`) is said as theirs, in a line each. No thread: say nothing was left open.
    **A brief with a section `## Open threads`** (an older one, or one made after that lead
    ended), or a note of your own that lists threads, may have some the list lacks: say them in
    the same groups, a thread that is in both once, in the list's words; those the list lacks go
@@ -184,7 +185,8 @@ backlog item or idea, no thread written or closed, no answer to a card, whatever
 says comes next and whatever box is ticked: the brief may be wrong about what they want (one
 lead resumed a run because its brief said to; the user hadn't wanted it resumed). Reading
 and the watch are fine. An answer that corrects the list: say the corrected lines back, put
-them on the list (`jsw lead thread`), and work by it, not the brief. One that asks for the
+them on the list (`jsw lead thread`), and work by it, not the brief. The changes of theirs you
+said back are confirmed now (`lead thread read N…`), before you write on those threads. One that asks for the
 list again, or in other words, is not a yes yet: give it, plainer, and wait. Any other
 answer that gives you work is a yes.
 
@@ -294,9 +296,25 @@ request's or a page's address. Write it as the user would say it, for someone wh
 | "Don't resume the import run until the bank answered" | "Should the shop take gift cards?": the idea's open question |
 
 Close it in the turn it is finished, by you or by what you see; the app never closes one by
-itself, it only says `may_be_finished`. When `jsw` says on stderr that **the user changed the open
-threads**, whatever the command was, list them in that turn (`jsw lead thread list`: `changed`
-says what), go by it, and say so in a line.
+itself, it only says `may_be_finished`.
+
+**When `jsw` says on stderr that the user changed the open threads**, whatever the command was,
+do these in that turn:
+
+1. **Read them**: `jsw lead thread list`, its `changed` whole (never cut by a filter that leaves it
+   out): each has a `number`, the `id` of its thread, what they did (`change`) and its words now.
+2. **Act on them**: go by what each says, and say so to the user in a line.
+3. **Confirm them**, by the numbers you read and no others:
+
+   ```bash
+   bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" lead thread read <number> <number>
+   ```
+
+Listing confirms nothing, so `jsw` says it until you do: the user sees "The lead hasn't read your
+change yet" beside each. Exit `5` naming a number: it was read already, or they changed that thread
+again since; list, and read it anew. Your own `edit`, `close` or `reopen` of a thread with a change
+you haven't confirmed is refused (`5`) and shows their words: go by them first, confirm, then
+write only what still holds, never your old text over theirs.
 
 ## 5. Planning a request: the user picks its team
 

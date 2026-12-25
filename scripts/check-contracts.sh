@@ -428,11 +428,11 @@ lead_threads_reads() {
   local f="$P/jsw.sh" s="$P/../../../lead/SKILL.md" three=0
   grep -qF '_call GET "$base/${status:+?status=$(_enc "$status")}"; _out' "$f" && grep -qF 'local base=/api/v1/agent/lead/threads ' "$f" \
     && echo 'GET /api/v1/agent/lead/threads/?status=<status>'
-  grep -qF "if (.changed | length) > 0 then .mark // empty" "$f" && grep -qF '{threads, counts, changed, mark}' "$f" \
+  grep -qF '{changed, threads, counts}' "$f" && grep -qF '`number`, `id`, `change`' "$s" \
     && grep -qF '`text`, `waits_on`' "$s" && grep -qF '`may_be_finished`' "$s" \
-    && echo 'reads .threads[].id .threads[].text .threads[].waits_on .threads[].link .threads[].may_be_finished .counts .changed .mark'
-  grep -qF '_request POST "$base/seen/" "{\"mark\": $mark}"' "$f" \
-    && printf '%s\n' 'POST /api/v1/agent/lead/threads/seen/' 'sends .mark' 'reads .unread'
+    && echo 'reads .changed[].number .changed[].id .changed[].change .threads[].id .threads[].text .threads[].waits_on .threads[].link .threads[].may_be_finished .counts'
+  grep -qF '_call POST "$base/read/" "$(jq -nc '"'"'{changes: ($ARGS.positional | map(tonumber))}'"'"' --args "$@")"; _out' "$f" \
+    && printf '%s\n' 'POST /api/v1/agent/lead/threads/read/' 'sends .changes' 'reads .read .unread'
   grep -qF -- '--text|--ref) body=$(_put "$body" "${1#--}" "$2")' "$f" && grep -qF -- '--waits-on)   body=$(_put "$body" waits_on "$2")' "$f" && three=1
   grep -qF '_call POST "$base/" "$body"' "$f" && [ "$three" = 1 ] \
     && printf '%s\n' 'POST /api/v1/agent/lead/threads/' 'sends .text .waits_on .ref' 'reads .id .status'

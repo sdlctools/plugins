@@ -406,16 +406,23 @@ class H(BaseHTTPRequestHandler):
                                    "text": "The user wants 'blue'.\nNext: $HOME", "how": "lead", "query": q})
         if p.startswith("/api/v1/agent/lead/threads/"):  # backlog 992
             if m == "GET":
-                n = CONFIG.get("threads_changed", 0)
-                return self.send(200, {"threads": [{"id": 3, "text": "כחול או ירוק?", "waits_on": "user"}], "counts": {"open": 1, "closed": 0},
-                                       "changed": [{"id": 3, "change": "edited"}][:n], "mark": 8 if token == "tok-lead" else None, "query": q})
+                n = CONFIG.get("threads_changed", 0)   # mark and seen/ are what listing used to mark them read with (JSW-169)
+                return self.send(200, {"changed": [{"number": 10001 + i, "id": 3 + i, "change": "edited"} for i in range(n)],
+                                       "threads": [{"id": 3, "text": "כחול או ירוק?", "waits_on": "user"}], "counts": {"open": 1, "closed": 0},
+                                       "mark": 8 if token == "tok-lead" else None, "query": q})
             if token != "tok-lead":
                 return self.send(403, {"error": "manager-1 is a manager: plan is the lead conversation's"})
             if p.endswith("/seen/"):
-                if CONFIG.get("seen_fails"):
-                    return self.send(409, {"error": "not now"})
                 CONFIG["threads_changed"] = 0
                 return self.send(200, {"unread": 0})
+            if p.endswith("/read/"):
+                n = CONFIG.get("threads_changed", 0)
+                if wrong := [x for x in body["changes"] if x not in range(10001, 10001 + n)]:
+                    return self.send(409, {"error": f"no unread change of the user's has the number {wrong[0]}"})
+                CONFIG["threads_changed"] = n - len(body["changes"])
+                return self.send(200, {"read": body["changes"], "unread": CONFIG["threads_changed"]})
+            if CONFIG.get("thread_refused"):
+                return self.send(409, {"error": CONFIG["thread_refused"]})
             return self.send(201 if p.endswith("/threads/") else 200, {"id": 3, **(body or {})})
         if p == "/api/v1/agent/lead/7/brief/":
             return self.send(404, {"error": "lead-7 has no handover brief"})
@@ -1096,17 +1103,36 @@ eq "it prints the app's answer" "כחול או ירוק?" "$(jq -r '.threads[0].
 run lead thread list --status closed; eq "--status is sent as given" '{"status":"closed"}' "$(last -c .query)"
 stub config '{"threads_changed": 1}'
 run status; rc "another command while the user's change is unread -> 0" 0 $?
-has "it says so on stderr" "the user changed the open threads (1): read them now, jsw lead thread list" "$(cat "$ERR")"
+has "it says so on stderr" "the user changed the open threads (1 not confirmed read): jsw lead thread list shows them under changed" "$(cat "$ERR")"
 ( unset CLAUDE_CODE_SESSION_ID; J lead thread list >"$OUT" 2>"$ERR" ); rc "a manager lists them too -> 0" 0 $?
-eq "and marks nothing as read" GET "$(last -r .method)"
-stub config '{"seen_fails": 1}'
-run lead thread list; rc "the mark refused: the list still answers -> 0" 0 $?
-has "and the change is told again" "read them now" "$(cat "$ERR")"
-stub config '{"seen_fails": 0}'
+# Listing marks nothing read, however little of it reaches the lead (JSW-169).
+stub config '{"threads_changed": 2}'
+still_told() {   # LABEL: the last request was the list, and the next command still tells both changes
+  eq "$1: only the list was asked for" 'GET /api/v1/agent/lead/threads/' "$(last -r '"\(.method) \(.path)"')"
+  run status; has "$1: both changes are still told" "open threads (2 not confirmed read)" "$(cat "$ERR")"
+  stub config '{"threads_changed": 2}'   # each case starts with both unread
+}
 run lead thread list; rc "the lead lists them -> 0" 0 $?
-eq "the change is on stdout" edited "$(jq -r '.changed[0].change' "$OUT")"
-eq "then it is marked read, up to the answer's mark" 'POST /api/v1/agent/lead/threads/seen/ {"mark":8}' "$(last -r '"\(.method) \(.path) \(.body)"')"
+eq "the changes come first, each with its number" '["changed",10001,10002]' "$(jq -c '[keys_unsorted[0], .changed[].number]' "$OUT")"
+still_told "a list read whole"
+J lead thread list 2>/dev/null | jq -c '[.threads[] | {id, text}]' >/dev/null; still_told "a list cut by jq"
+J lead thread list 2>/dev/null | head -n 1 >/dev/null; still_told "a list cut by head"
+J lead thread list >/dev/null 2>&1; still_told "a list sent to /dev/null"
+run lead thread read 10001 3; rc "a number that isn't an unread change -> 5" 5 $?
+has "the app's reason is relayed" "no unread change of the user's has the number 3" "$(cat "$ERR")"
+has "and both are still told" "(2 not confirmed read)" "$(cat "$ERR")"
+run lead thread read; rc "read without a number -> 2" 2 $?
+run lead thread read all; rc "read all -> 2" 2 $?
+run lead thread read 10001 10002; rc "lead thread read -> 0" 0 $?
+eq "it sends the numbers" '["POST","/api/v1/agent/lead/threads/read/",{"changes":[10001,10002]}]' "$(last -c '[.method, .path, .body]')"
+eq "what was confirmed is on stdout" '[[10001,10002],0]' "$(jq -c '[.read, .unread]' "$OUT")"
 eq "and no longer told" "" "$(cat "$ERR")"
+# A write refused over the user's change shows its words whole: a thousand Hebrew letters are 2,000 bytes.
+jq -nc '{thread_refused: ("the user changed it: " + ("ש" * 999) + "ף. Go by it")}' > "$TMP/refused.json"
+stub config "$(cat "$TMP/refused.json")"
+run lead thread close 3 --ending "Printed."; rc "a write over a change not confirmed -> 5" 5 $?
+has "the user's words are whole" "שף. Go by it" "$(cat "$ERR")"
+stub config '{"thread_refused": ""}'
 run lead thread add --text "Say which 'blue' \$HOME gets." --waits-on user --ref idea:19; rc "lead thread add -> 0" 0 $?
 eq "it sends the three" '["POST","/api/v1/agent/lead/threads/",{"text":"Say which '"'blue'"' $HOME gets.","waits_on":"user","ref":"idea:19"}]' "$(last -c '[.method, .path, .body]')"
 run lead thread add --text-file "$TMP/hebrew.md" --waits-on "תשובת הדפוס"; rc "a Hebrew thread from a file -> 0" 0 $?
