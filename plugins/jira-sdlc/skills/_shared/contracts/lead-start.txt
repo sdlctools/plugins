@@ -8,9 +8,6 @@
 # literal: $ARGUMENTS
 # literal: mode=late
 # literal: ## Open threads
-# literal: ### Waiting on the user
-# literal: ### Under way
-# literal: ### Agreed, not started
 # literal: ## Last message to the user
 # shape: ^/jira-sdlc:lead [^[:space:]]+$
 # shape: ^/jira-sdlc:handover( mode=late)?$
@@ -26,14 +23,31 @@
 # `/jira-sdlc:handover mode=late` for a late one, its final message the brief). A brief has no size to fit; the
 # app refuses (and doesn't store a late) one whose whole argument (command, code, header, brief) is over 100,000 bytes:
 # Linux takes 131,072 in one argument. Two of the brief's sections are the skills' own agreement, by their headings; the
-# app reads neither: `## Open threads` (always there, `None.` when there are none; its groups `### Waiting on the user`,
-# `### Under way`, `### Agreed, not started`), which the new lead says back to the user before it starts, resumes or
-# files anything, and, only when a message waits for the user's answer, `## Last message to the user`, the brief's last
-# section: everything under it is that message, word for word, which the new lead shows the user.
+# app reads neither: `## Open threads`, only in a brief made after its lead ended (threads that lead never wrote on the
+# app's list, which that run can't write) or before backlog 992 (all of them, in groups; the case start-with-threads): the
+# new lead says those back once with the app's list (`jsw lead thread list`, the authority; jsw-api's `lead-threads`)
+# before it starts, resumes or files anything; and, only when a message waits for the user's answer,
+# `## Last message to the user`, the brief's last section: everything under it is that message, word for word, which the
+# new lead shows the user.
 
 === start reads=lead
 /jira-sdlc:lead ABCD-1234
 Handover brief of lead-2 (v3, lead):
+
+What the next lead needs.
+
+## Last message to the user
+
+Two colours would work:
+
+## Blue
+It's the one the header has.
+
+Which one do you want?
+
+=== start-with-threads reads=lead
+/jira-sdlc:lead ABCD-1234
+Handover brief of lead-2 (v3, late):
 
 What the next lead needs.
 

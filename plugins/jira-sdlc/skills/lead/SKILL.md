@@ -1,6 +1,6 @@
 ---
 name: lead
-description: Starts a lead conversation with the jira-sdlc web app — the one Claude Code conversation the user plans with. Takes the start line the app's Lead view showed (/jira-sdlc:lead <code>, then the previous lead's handover brief, or a line saying the user chose to start without one), logs in with the code so the lead is bound to this conversation, reads the brief again only when the app says it was rewritten since, then shows the previous lead's last message that still waits for the user's answer, says back the open threads it took over for the user to correct (it starts, resumes and files nothing before they answered), shows what the user lets the lead do while away (the away grant), the issues in flight and what waits on the user, and says in one line that it asks before anything that is the user's. Without a code it carries on only when this conversation is the lead already (a resume); otherwise it says where the code comes from and stops. Changes nothing but the login.
+description: Starts a lead conversation with the jira-sdlc web app — the one Claude Code conversation the user plans with. Takes the start line the app's Lead view showed (/jira-sdlc:lead <code>, then the previous lead's handover brief, or a line saying the user chose to start without one), logs in with the code so the lead is bound to this conversation, reads the brief again only when the app says it was rewritten since, then shows the previous lead's last message that still waits for the user's answer, says back the open threads the app keeps (jsw lead thread) for the user to correct (it starts, resumes and files nothing before they answered), shows what the user lets the lead do while away (the away grant), the issues in flight and what waits on the user, and says in one line that it asks before anything that is the user's. Without a code it carries on only when this conversation is the lead already (a resume); otherwise it says where the code comes from and stops. Changes nothing but the login.
 disable-model-invocation: true
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" *), Bash(echo *), Bash(cat *), Bash(ls *), Bash(jq *), Read
 ---
@@ -22,11 +22,11 @@ What the app's **Lead view** (Settings → Lead, "New lead conversation") put on
 line, or nothing: `$ARGUMENTS`. **Its first word is the start code**; everything after the
 first line, when there is anything, is the **previous lead's handover brief** (a header line
 naming whose and which version, then its text: the user's intent and words, what was tried
-and dropped, the open threads, the next step, the last message that waits for the user's
+and dropped, the next step, the last message that waits for the user's
 answer), or one line saying the user chose to start without it and where
 its facts are (`jsw recap --session <id>`). Nothing after the code: there was no previous
 lead. The brief is **how things were at the handover**: the live state (`jsw status`, the
-open questions, what waits on the user) stays the authority for facts, and a later read wins
+open questions, the open threads) stays the authority for facts, and a later read wins
 over it. A recap of the facts is never on the line: `jsw recap` reads one when you need it.
 
 The **standing instructions** the user keeps in the Lead view came in this
@@ -90,12 +90,13 @@ about to end (`jsw login --request --again`, run there).
 
 ## 2. Read where things stand
 
-Three reads, which can go in one message (none changes anything):
+Four reads, which can go in one message (none changes anything):
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" whoami                     # who the app sees, the away grant, what you started with
 bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" status                     # the issues in flight, every project's
 bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" backlog idea question list # the ideas' open questions, every project's
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" lead thread list           # the open threads: agreed or promised, and not finished
 ```
 
 Then, from `whoami`'s `session.lead`:
@@ -123,6 +124,14 @@ Then, from `whoami`'s `session.lead`:
 
 - **The questions** — each is an idea's open question, waiting on the user's answer.
 
+- **The open threads** (step 4's *Threads* says what one is) — `threads`, the user's first:
+  `text`, `waits_on` (`user`, `lead`, or what else in words), `link` (what it hangs on, with
+  its status), `may_be_finished` (that is done: the thread itself may be, look before you
+  say so). `changed`, first in the answer: what the user did to them that no lead has said it
+  read, closed ones too, each with its `number`, `id`, `change` and the thread's words. Read
+  every one; you confirm them once the user answered your report (step 4's *Threads*), and
+  until then `jsw` goes on saying they are there. Exit `4`: an app from before it kept them; the brief's text has them.
+
 Then arm **the watch** (the block at the end of step 4, its first time, with
 `run_in_background`) before you report: `--mine` is the lead seat's, so the runs an
 earlier lead started, and the app's resumes of them, are yours to watch from this
@@ -133,10 +142,11 @@ first turn. It answers `idle` at once when none is in flight.
 One short report, in this order, with nothing the user didn't ask for. Write it in plain
 words, for someone who hasn't looked at any of it since yesterday: what a thing is first,
 its key or number after it; short sentences; none of the plugin's own terms (a seat, a
-grant, `moved`). Say each thing once, in the first part it belongs to. On a resume or with
-no predecessor, leave out parts 2 and 3; started without a brief, part 1 says so and they
-are left out too, unless the brief arrived since (`brief.moved`, step 2): then part 1 says
-that, and you show both from it like any other lead.
+grant, `moved`). Say each thing once, in the first part it belongs to. On a resume, leave
+out parts 2 and 3. Part 3 is the app's list, so every other start has it, brief or none. With no
+predecessor there is no part 2; started without a brief, part 1 says so and there is none
+either, unless the brief arrived since (`brief.moved`, step 2): then part 1 says that, and
+you show part 2 from it like any other lead.
 
 1. **Who you are**, in a line: the name, that this conversation is the lead now, and whose
    place it took.
@@ -144,13 +154,17 @@ that, and you show both from it like any other lead.
    under that heading, to the brief's end), word for word, as a quote, under one line saying
    it is the previous lead's last message to them and waits for their answer. Never shorten
    it or answer it for them. No such section: leave this part out, and say nothing of it.
-3. **What I took over**: the brief's section `## Open threads`, said back in a few lines,
-   one per thread, grouped, **what waits on the user first**, then what is under way, then
-   what was agreed and not started; many small ones of a group share a line. A thread that
-   part 2 already shows is named in a few words, not told again. Check each against the
-   state you just read: where that shows it finished or moved on, say that instead. What
-   the user said no to is said with its thread. `None.` there: say nothing was left open. A
-   brief with no such section (an older one): take the threads from its text.
+3. **What I took over**: the list of open threads, said back in a few lines, one per thread,
+   grouped, **what waits on the user first**, then what waits on you, then the rest; many
+   small ones of a group share a line. A thread that part 2 already shows is named in a few
+   words, not told again. Check each against the state you just read: where that shows it
+   finished or moved on, or it `may_be_finished`, say that, and that you will close it if they
+   agree. What the user said no to is said with its thread. What the user changed on the list
+   (`changed`) is said as theirs, in a line each. No thread: say nothing was left open.
+   **A brief with a section `## Open threads`** (an older one, or one made after that lead
+   ended), or a note of your own that lists threads, may have some the list lacks: say them in
+   the same groups, a thread that is in both once, in the list's words; those the list lacks go
+   on it once the user said they stand.
 4. **Away mode and how you work, in one line**: off, or on (until when) with the boxes in
    force by name; that you will ask before anything (else) that is theirs; and that the rules
    are the lead skill's, as before. Nothing more on the rules (step 4's or the standing
@@ -167,11 +181,13 @@ start nothing until they said; then what they want to do first (the brief's next
 your suggestion), unless their message already said.
 
 **Until they answered, start, resume and file nothing**: no run, no resume, no landing, no
-backlog item or idea, no answer to a card, whatever the brief says comes next and whatever
-box is ticked: the brief may be wrong about what they want (one lead resumed a run because its
-brief said to; the user hadn't wanted it resumed). Reading and the watch are fine. An answer that corrects
-the list: say the corrected lines back, and work by them, not the brief. One that asks for
-the list again, or in other words, is not a yes yet: give it, plainer, and wait. Any other
+backlog item or idea, no thread written or closed, no answer to a card, whatever the brief
+says comes next and whatever box is ticked: the brief may be wrong about what they want (one
+lead resumed a run because its brief said to; the user hadn't wanted it resumed). Reading
+and the watch are fine. An answer that corrects the list: say the corrected lines back, put
+them on the list (`jsw lead thread`), and work by it, not the brief. The changes of theirs you
+said back are confirmed now (`lead thread read N…`), before you write on those threads. One that asks for the
+list again, or in other words, is not a yes yet: give it, plainer, and wait. Any other
 answer that gives you work is a yes.
 
 ## 4. The rules this conversation works by
@@ -228,6 +244,10 @@ Keep these for the whole conversation; they are why the app can trust what it re
   until its timeout, so its task never ends to wake you. The watch is below.
 - **File what a run found outside its issue.** After every executor or reviewer run, read its report's "Found outside this issue" section and file each entry: `backlog add --run N --ref KEY`
   (one that ended before the user answered your first report: after they did, step 3).
+- **Threads: write down what you and the user agree or promise, in the same turn.** The app
+  keeps them for the lead's seat, the user reads and changes them on the Lead page, and the
+  next lead has them: a promise that lives only in this chat, or in a file of yours, is lost.
+  How, and what is no thread, is below.
 - **Re-read when it moved, never from memory.** Before acting on the standing
   instructions after a while, or after a compaction, check `whoami`'s
   `session.lead.instructions.moved` and `session.lead.brief.moved`; when one is true,
@@ -255,6 +275,48 @@ the `after` it printed. A non-zero exit (`woke` `error`: the app restarted, a re
 failed) printed that `after` too: tell the user, and start it again from it once the app
 answers, so nothing that happened meanwhile is missed. `idle`: none of yours is in
 flight or about to be queued; start it with the next run you queue.
+
+**Threads.** One is something agreed with the user or promised to them that isn't finished and
+that **no other record says**:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" lead thread add --text "<a sentence or two>" --waits-on user --ref idea:19
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" lead thread close <id> --ending "<how it ended, in a few words>"
+```
+
+`--waits-on` is `user`, `lead` (you), or what else, in words ("the printer's answer"); `--ref`
+is what it hangs on, when something is: an issue's key, `idea:N`, `item:N`, `run:N`, a pull
+request's or a page's address. Write it as the user would say it, for someone who wasn't there.
+`edit <id>` when the words or whose turn it is change, `reopen <id>` when it wasn't over.
+
+| A thread | No thread: a record says it already |
+| -- | -- |
+| "You will say which of the two blues the shop gets" | "SHOP-12 is in review": the issue says so |
+| "I show you the price list before anything goes to print" | "The basket forgets its items": a backlog item; file it there |
+| "Don't resume the import run until the bank answered" | "Should the shop take gift cards?": the idea's open question |
+
+Close it in the turn it is finished, by you or by what you see; the app never closes one by
+itself, it only says `may_be_finished`.
+
+**When `jsw` says on stderr that the user changed the open threads**, whatever the command was,
+do these in that turn:
+
+1. **Read them**: `jsw lead thread list`, its `changed` whole (never cut by a filter that leaves it
+   out): each has a `number`, the `id` of its thread, what they did (`change`) and its words now.
+
+2. **Act on them**: go by what each says, and say so to the user in a line.
+
+3. **Confirm them**, by the numbers you read and no others:
+
+   ```bash
+   bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" lead thread read <number> <number>
+   ```
+
+Listing confirms nothing, so `jsw` says it until you do: the user sees "The lead hasn't read your
+change yet" beside each. Exit `5` naming a number: it was read already, or they changed that thread
+again since; list, and read it anew. Your own `edit`, `close` or `reopen` of a thread with a change
+you haven't confirmed is refused (`5`) and shows their words: go by them first, confirm, then
+write only what still holds, never your old text over theirs.
 
 ## 5. Planning a request: the user picks its team
 
@@ -288,5 +350,5 @@ for one for the assigner run. To change a request's team later (while `planning`
 - **After a compaction** (`/compact`, or an automatic one): you are still the lead, but
   the brief you started with may be summarised away. Read it again from the app,
   alone and to its end, in the file a long output is saved to (`jsw lead brief --text`; none
-  when there was no predecessor, or `brief.without` and none arrived since), and the
-  instructions if their version moved.
+  when there was no predecessor, or `brief.without` and none arrived since), the open
+  threads (`jsw lead thread list`), and the instructions if their version moved.

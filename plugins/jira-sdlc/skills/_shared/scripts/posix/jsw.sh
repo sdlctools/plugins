@@ -8,7 +8,7 @@
 # questions), lists the station's teams and sets a
 # request's (JSW-61), follows the
 # app's events, gathers a recap of any window (JSW-56), and carries the lead's handover
-# brief (JSW-59: read alone with `lead brief`) and standing instructions, drives a project's jobs (JSW-62, JSW-63:
+# brief (JSW-59: read alone with `lead brief`), standing instructions and open threads (backlog 992), drives a project's jobs (JSW-62, JSW-63:
 # a kind or a prompt, a manager and its agents as app runs), keeps its epics (JSW-76: links and done and left), and talks
 # to a playground's live session (JSW-124: its chat, a turn per message), and links a lead's subagents to the playground
 # they work in. It never reads the database, a run's stream file
@@ -169,6 +169,25 @@ usage: jsw.sh [--url URL] <command>
                                         a lead's handover brief, or why it is missing. T: ISO 8601
   lead instructions [--text]            the user's standing instructions for the lead (version,
                                         text); --text prints the text alone
+  lead thread list [--status open|closed|all]
+                                        the lead's open threads: what was agreed with or promised to
+                                        the user, isn't finished, and no other record says; the
+                                        user's first. {changed, threads, counts}: changed is what the
+                                        user did to them that the live lead hasn't confirmed reading,
+                                        each with its number. Listing marks nothing read
+  lead thread read N...                 the live lead has read these changes of the user's: each N a
+                                        `number` of changed, all of them or none (a number that isn't
+                                        an unread change is refused). Until then its edit, close and
+                                        reopen of that thread are refused, with the user's words
+  lead thread add (--text T | --text-file F) --waits-on user|lead|WHAT [--ref R]
+                                        a new one, in a sentence or two; WHAT: what else it waits
+                                        on, in words; R: what it hangs on, one of KEY, idea:ID,
+                                        item:ID, run:ID, a pull request's or a page's address
+  lead thread edit ID [--text T | --text-file F] [--waits-on W] [--ref R | --no-ref]
+  lead thread close ID (--ending T | --ending-file F)
+                                        it is over: how it ended, in a few words
+  lead thread reopen ID                 a closed one, open again. Writing them is the live lead's (and
+                                        the user's, on the Lead page); any session lists them
   lead handover (--body-file F | --text T)
                                         the live lead writes its handover brief (a new version);
                                         any other session is refused; as long as it needs to be: only
@@ -403,13 +422,17 @@ _ready() {   # [nohandshake]
   [ "${1-}" = nohandshake ] || _handshake
 }
 
-# The app says on an answer when the session is near its end (X-Jsw-Ends-In, seconds): said once, after the command.
+# What the app says on an answer beside its body, said once, after the command: the session is near its end
+# (X-Jsw-Ends-In, seconds); to the live lead, the user changed open threads and it hasn't confirmed reading that (X-Jsw-Threads-Changed, how many).
 _say_end() {
-  local line s=""
+  local line s="" n=""
   [ -f "$RHDR_FILE" ] || return 0
   while IFS= read -r line; do   # no process of its own: it runs at the end of every command
-    case "$line" in [Xx]-[Jj][Ss][Ww]-[Ee][Nn][Dd][Ss]-[Ii][Nn]:*) s=${line#*:}; s=${s//[^0-9]/} ;; esac
+    case "$line" in [Xx]-[Jj][Ss][Ww]-[Ee][Nn][Dd][Ss]-[Ii][Nn]:*) s=${line#*:}; s=${s//[^0-9]/} ;;
+      [Xx]-[Jj][Ss][Ww]-[Tt][Hh][Rr][Ee][Aa][Dd][Ss]-[Cc][Hh][Aa][Nn][Gg][Ee][Dd]:*) n=${line#*:}; n=${n//[^0-9]/} ;;
+    esac
   done <"$RHDR_FILE"
+  [ -z "$n" ] || printf 'jsw: the user changed the open threads (%s not confirmed read): jsw lead thread list shows them under changed; go by them, then confirm them, jsw lead thread read N...\n' "$n" >&2
   [ -n "$s" ] || return 0
   printf 'jsw: this session ends in %s min: ask again in time, jsw login --request --again\n' "$(( s / 60 ))" >&2
 }
@@ -446,7 +469,7 @@ _request() {
 _reason() {
   jq -r 'if type == "object" then (.error // .detail // (to_entries | map("\(.key): \(.value
           | if type == "array" then map(tostring) | join(" ") else tostring end)") | join("; ")))
-         else tostring end' "$RESP_FILE" 2>/dev/null | head -c 2000
+         else tostring end' "$RESP_FILE" 2>/dev/null | head -c 8000   # a refusal may show a whole thread, in letters of 2 bytes or more
 }
 _is_json() { jq -e . "$RESP_FILE" >/dev/null 2>&1; }
 _fail() {
@@ -1196,7 +1219,7 @@ _backlog_request() {
 # or one flag repeated) is a usage error, never a silent last-wins.
 _put() {
   jq -e --arg k "$2" 'has($k)' <<<"$1" >/dev/null && die "$EX_USAGE" "${2//_/-} given twice (a flag, or a flag and its -file)"
-  jq -c --arg k "$2" --arg v "$3" '. + {($k): $v}' <<<"$1"
+  jq -c --arg k "$2" --rawfile v <(printf '%s' "$3") '. + {($k): $v}' <<<"$1"   # as a file: whole, whatever its length
 }
 
 # _ids KIND LIST JSON — JSON with LIST (comma-separated idea ids, '' for none) added to its KIND list.
@@ -1419,6 +1442,61 @@ cmd_recap() {
   fi
 }
 
+# lead thread … (backlog 992): the open threads the app keeps for the lead's seat. Contract: jsw-api, `lead-threads`.
+_lead_thread() {
+  local base=/api/v1/agent/lead/threads verb="${1-}" id="" body='{}' status="" k v; shift || true
+  case "$verb" in
+    list)
+      while [ $# -gt 0 ]; do
+        case "$1" in --status) [ $# -ge 2 ] || usage; status="$2"; shift 2 ;; *) usage ;; esac
+      done
+      # Printing it isn't the lead reading it (the output may be cut, or go nowhere): only `read` below says that.
+      _call GET "$base/${status:+?status=$(_enc "$status")}"; _out ;;
+    read)
+      [ $# -ge 1 ] || die "$EX_USAGE" "lead thread read needs the changes' numbers: lead thread list has them, under changed"
+      for v in "$@"; do _int N "$v"; done
+      _call POST "$base/read/" "$(jq -nc '{changes: ($ARGS.positional | map(tonumber))}' --args "$@")"; _out ;;
+    add|edit)
+      if [ "$verb" = edit ]; then [ $# -ge 1 ] || usage; id="$1"; shift; _int ID "$id"; fi
+      while [ $# -gt 0 ]; do
+        if [ "$verb:$1" = edit:--no-ref ]; then body=$(_put "$body" ref "") || exit $?; shift; continue; fi
+        [ $# -ge 2 ] || usage
+        case "$1" in
+          --text|--ref) body=$(_put "$body" "${1#--}" "$2") || exit $? ;;
+          --waits-on)   body=$(_put "$body" waits_on "$2") || exit $? ;;
+          --text-file)  v=$(_read_file "$2") || exit $?; body=$(_put "$body" text "$v") || exit $? ;;
+          *) usage ;;
+        esac
+        shift 2
+      done
+      if [ "$verb" = add ]; then
+        for k in text waits_on; do
+          jq -e --arg k "$k" 'has($k)' <<<"$body" >/dev/null || die "$EX_USAGE" "lead thread add needs --text (or --text-file) and --waits-on user|lead|WHAT"
+        done
+        _call POST "$base/" "$body"
+      else
+        [ "$body" != '{}' ] || die "$EX_USAGE" "lead thread edit ID needs --text, --waits-on, --ref or --no-ref"
+        _call PATCH "$base/$id/" "$body"
+      fi
+      _out ;;
+    close)
+      [ $# -ge 1 ] || usage; id="$1"; shift; _int ID "$id"
+      while [ $# -gt 0 ]; do
+        [ $# -ge 2 ] || usage
+        case "$1" in
+          --ending)      body=$(_put "$body" ending "$2") || exit $? ;;
+          --ending-file) v=$(_read_file "$2") || exit $?; body=$(_put "$body" ending "$v") || exit $? ;;
+          *) usage ;;
+        esac
+        shift 2
+      done
+      [ "$body" != '{}' ] || die "$EX_USAGE" "lead thread close needs how it ended: --ending T or --ending-file F"
+      _call POST "$base/$id/close/" "$body"; _out ;;
+    reopen) [ $# -eq 1 ] || usage; _int ID "$1"; _call POST "$base/$1/reopen/" '{}'; _out ;;
+    *) usage ;;
+  esac
+}
+
 cmd_lead() {
   local verb="${1-}"; shift || true
   case "$verb" in
@@ -1444,6 +1522,7 @@ cmd_lead() {
       # jq 1.6's raw input (-R) damages a multi-byte letter that falls across 4,095 bytes of a line.
       _call PUT /api/v1/agent/lead/handover/ "$(jq -nc --rawfile t <(printf '%s' "$brief") '{text: $t}')"
       _out ;;
+    thread) _lead_thread "$@" ;;
     brief)
       # JSW-59: the brief alone (GET agent/lead/<id>/brief/, read scope), for a lead to read again
       # after whoami says it moved, or after a compaction: never the whole recap.
