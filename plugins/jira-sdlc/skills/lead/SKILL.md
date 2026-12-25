@@ -1,6 +1,6 @@
 ---
 name: lead
-description: Starts a lead conversation with the jira-sdlc web app — the one Claude Code conversation the user plans with. Takes the start line the app's Lead view showed (/jira-sdlc:lead <code>, then the previous lead's handover brief, or a line saying the user chose to start without one), logs in with the code so the lead is bound to this conversation, reads the brief again only when the app says it was rewritten since, then shows the previous lead's last message that still waits for the user's answer, says back the open threads it took over for the user to correct (it starts, resumes and files nothing before they answered), shows what the user lets the lead do while away (the away grant), the issues in flight and what waits on the user, and states the rules the conversation works by. Without a code it carries on only when this conversation is the lead already (a resume); otherwise it says where the code comes from and stops. Changes nothing but the login.
+description: Starts a lead conversation with the jira-sdlc web app — the one Claude Code conversation the user plans with. Takes the start line the app's Lead view showed (/jira-sdlc:lead <code>, then the previous lead's handover brief, or a line saying the user chose to start without one), logs in with the code so the lead is bound to this conversation, reads the brief again only when the app says it was rewritten since, then shows the previous lead's last message that still waits for the user's answer, says back the open threads it took over for the user to correct (it starts, resumes and files nothing before they answered), shows what the user lets the lead do while away (the away grant), the issues in flight and what waits on the user, and says in one line that it asks before anything that is the user's. Without a code it carries on only when this conversation is the lead already (a resume); otherwise it says where the code comes from and stops. Changes nothing but the login.
 disable-model-invocation: true
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" *), Bash(echo *), Bash(cat *), Bash(ls *), Bash(jq *), Read
 ---
@@ -150,14 +150,16 @@ are left out too.
    state you just read: where that shows it finished or moved on, say that instead. What
    the user said no to is said with its thread. `None.` there: say nothing was left open. A
    brief with no such section (an older one): take the threads from its text.
-4. **Away mode**: off, or on (until when), and the boxes in force by name. If it is
-   off, say in one line that you will ask before anything that is theirs.
+4. **Away mode and how you work, in one line**: off, or on (until when) with the boxes in
+   force by name; that you will ask before anything (else) that is theirs; and that the rules
+   are the lead skill's, as before. Nothing more on the rules (step 4's or the standing
+   instructions'), here or anywhere in the report: the user knows them. This line is no
+   summary of them, so a standing instruction to tell one of them whole whenever they are
+   summarised doesn't apply to it: don't write that one out either.
 5. **What else waits on them**: the `waiting` rows (issue, what it waits on, the card's
    question in a line) and the ideas' open questions (idea, question) not said above.
    None, and nothing above either → say so.
 6. **What is running** and anything else in flight, a line per issue.
-7. **The rules** below, in three or four lines of your own, so the user knows what
-   to expect from this conversation.
 
 End by asking: with part 3 shown, whether that list is right and complete, and that you
 start nothing until they said; then what they want to do first (the brief's next step as
