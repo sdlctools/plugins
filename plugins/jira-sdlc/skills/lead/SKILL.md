@@ -105,7 +105,7 @@ Then, from `whoami`'s `session.lead`:
   it again, alone, `jsw lead brief --text`, and where the two differ that read
   wins over the line's (its output saved to a file for its length: Read that file to its
   end, the last message is there). `moved` false → the brief on the line is the latest: don't read
-  it again. `brief.without` true → the user chose to start you without one; its facts
+  it again. `brief.without` true, `moved` false → the user chose to start you without one; its facts
   are `jsw recap --session <brief.of.id> --markdown`, read when a question needs them.
 
 - **`instructions.moved`** true → the user changed the standing instructions after
@@ -135,7 +135,8 @@ words, for someone who hasn't looked at any of it since yesterday: what a thing 
 its key or number after it; short sentences; none of the plugin's own terms (a seat, a
 grant, `moved`). Say each thing once, in the first part it belongs to. On a resume or with
 no predecessor, leave out parts 2 and 3; started without a brief, part 1 says so and they
-are left out too.
+are left out too, unless the brief arrived since (`brief.moved`, step 2): then part 1 says
+that, and you show both from it like any other lead.
 
 1. **Who you are**, in a line: the name, that this conversation is the lead now, and whose
    place it took.
@@ -231,8 +232,8 @@ Keep these for the whole conversation; they are why the app can trust what it re
   instructions after a while, or after a compaction, check `whoami`'s
   `session.lead.instructions.moved` and `session.lead.brief.moved`; when one is true,
   read that one again (`jsw lead instructions --text`, `jsw lead brief --text`). After
-  a compaction, read the brief again whatever `moved` says (`jsw lead brief --text`):
-  it is one read away, the line isn't. Never the whole recap for this: it is for facts
+  a compaction, read the brief again whatever `moved` says (`jsw lead brief --text`; a
+  long output is saved to a file: Read that to its end): it is one read away, the line isn't. Never the whole recap for this: it is for facts
   you need, read on demand.
 - **The handover is the user's to ask for.** When they say they are about to start the
   next lead, they run `/jira-sdlc:handover` here; don't write one on your own.
@@ -249,7 +250,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" wait --mine --t
 The first time, leave out `--after <after>`; every time after, put the `after` the last
 wait printed. On its notice: `woke` `timeout` (nothing happened in 9 minutes) → start it
 again at once with that `after`, and say nothing to the user. Anything else: read
-`woke`, `run` (or `landing`, a landing's wake) and `event`, tell the user, act if it needs you, then start it again with
+`woke`, `run` (or `landing`, a landing's wake) and `event`, tell the user, act if it needs you (not before they answered your first report: step 3), then start it again with
 the `after` it printed. A non-zero exit (`woke` `error`: the app restarted, a read
 failed) printed that `after` too: tell the user, and start it again from it once the app
 answers, so nothing that happened meanwhile is missed. `idle`: none of yours is in
@@ -286,5 +287,6 @@ for one for the assigner run. To change a request's team later (while `planning`
   conversation's token stops working when it binds.
 - **After a compaction** (`/compact`, or an automatic one): you are still the lead, but
   the brief you started with may be summarised away. Read it again from the app,
-  alone (`jsw lead brief --text`; none when `brief.without` or no predecessor), and the
+  alone and to its end, in the file a long output is saved to (`jsw lead brief --text`; none
+  when there was no predecessor, or `brief.without` and none arrived since), and the
   instructions if their version moved.

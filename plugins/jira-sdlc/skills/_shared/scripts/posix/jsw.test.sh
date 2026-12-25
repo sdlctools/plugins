@@ -1047,6 +1047,13 @@ eq "stdin's brief" '"from stdin"' "$(last -c .body.text)"
 run lead handover --body-file "$TMP/long.md"; rc "a 140,000-byte brief reaches the app -> 5, the app's refusal" 5 $?
 eq "whole" 140016 "$(last -r '.body.text | length')"
 has "the app's reason is relayed" "too long for the next lead's start command" "$(cat "$ERR")"
+# JSW-168: jq 1.6 reads raw input in pieces of 4,095 bytes of a line, and damaged a letter that fell across the edge.
+{ head -c 4094 /dev/zero | tr '\0' a; printf 'é'; } > "$TMP/edge.md"
+run lead handover --body-file "$TMP/edge.md"; rc "a two-byte letter across byte 4,095 of a line -> 0" 0 $?
+eq "it is stored as it was" same "$([ "$(last -r .body.text)" = "$(cat "$TMP/edge.md")" ] && echo same || echo changed)"
+printf 'המשתמש רוצה כחול %.0s' $(seq 215) > "$TMP/hebrew.md"   # one line: 3,010 letters, 6,665 bytes
+run lead handover --body-file "$TMP/hebrew.md"; rc "a Hebrew paragraph of 3,010 letters -> 0" 0 $?
+eq "it is stored as it was" same "$([ "$(last -r .body.text)" = "$(cat "$TMP/hebrew.md")" ] && echo same || echo changed)"
 run lead handover --text "x" --body-file "$TMP/brief.md"; rc "two briefs -> 2" 2 $?
 run lead handover --text "   "; rc "an empty brief -> 2" 2 $?
 run lead handover; rc "no brief -> 2" 2 $?
