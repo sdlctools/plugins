@@ -137,6 +137,19 @@ for n in "${NAMES[@]}"; do
     planned "$n" && { ok "$n: planned, literal '$lit' to come"; continue; }
     if grep -qF -- "$lit" "${srcs[@]}" 2>/dev/null; then ok "$n: literal '$lit'"; else no "$n: literal '$lit' is in no source"; fi
   done <<< "$(hdr "$n" literal)"
+  if [ "$n" = lead-start ]; then
+    # Backlog 992: the headings are what the handover skill writes and the lead skill looks up, so each names both; and
+    # the brief reaches the model once per placeholder in lead/SKILL.md (its comment), so there is one.
+    for s in "${srcs[@]}"; do
+      for lit in '## Open threads' '## Last message to the user'; do
+        if grep -qF -- "\`$lit\`" "$s"; then ok "$n: $(basename "$(dirname "$s")") names '$lit'"
+        else no "$n: $(basename "$(dirname "$s")") doesn't name '$lit': the two skills agree on the brief's sections by it"; fi
+      done
+    done
+    k=$(grep -oF '$ARGUMENTS' "${srcs[0]}" | wc -l | tr -d ' ')
+    if [ "$k" = 1 ]; then ok "$n: lead names its arguments once"
+    else no "$n: lead names its arguments $k times: the whole brief is read once more for each"; fi
+  fi
   shapes=$(hdr "$n" shape)
   for c in $(cases "$n"); do
     reads=$(attr "$n" "$c" reads)

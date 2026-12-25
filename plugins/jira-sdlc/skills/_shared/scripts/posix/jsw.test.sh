@@ -409,6 +409,8 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/v1/agent/lead/handover/" and m == "PUT":
             if token != "tok-lead":
                 return self.send(403, {"error": "manager-1 is a manager: a handover is the lead conversation's"})
+            if len(body["text"].encode()) > 100000:
+                return self.send(400, {"error": "the brief is too long for the next lead's start command: …"})
             return self.send(200, {"session": "lead-1", "handover": {"version": 1, "how": "lead", "text": body["text"]}})
         # JSW-62: a project's jobs. Job 5's state is CONFIG["job"] (planning until a test says otherwise); job 6 refuses.
         if p == "/api/v1/jobs/kinds/":  # JSW-63
@@ -1039,6 +1041,19 @@ eq "it PUTs the brief, byte for byte" '{"text":"The user wants blue.\nNext: the 
 eq "with the lead's token and conversation" '["PUT","Bearer tok-lead","conv-A"]' "$(last -c '[.method, .auth, .conversation]')"
 printf 'from stdin' | J lead handover --body-file - >"$OUT" 2>"$ERR"; rc "the brief from stdin -> 0" 0 $?
 eq "stdin's brief" '"from stdin"' "$(last -c .body.text)"
+# Backlog 992: no size to fit here; a brief longer than one argument can carry (131,072 bytes) still reaches the app,
+# whole, which says why it can't be stored.
+{ printf 'it'\''s "quoted" é\n'; head -c 140000 /dev/zero | tr '\0' b; } > "$TMP/long.md"
+run lead handover --body-file "$TMP/long.md"; rc "a 140,000-byte brief reaches the app -> 5, the app's refusal" 5 $?
+eq "whole" 140016 "$(last -r '.body.text | length')"
+has "the app's reason is relayed" "too long for the next lead's start command" "$(cat "$ERR")"
+# JSW-168: jq 1.6 reads raw input in pieces of 4,095 bytes of a line, and damaged a letter that fell across the edge.
+{ head -c 4094 /dev/zero | tr '\0' a; printf 'é'; } > "$TMP/edge.md"
+run lead handover --body-file "$TMP/edge.md"; rc "a two-byte letter across byte 4,095 of a line -> 0" 0 $?
+eq "it is stored as it was" same "$([ "$(last -r .body.text)" = "$(cat "$TMP/edge.md")" ] && echo same || echo changed)"
+printf 'המשתמש רוצה כחול %.0s' $(seq 215) > "$TMP/hebrew.md"   # one line: 3,010 letters, 6,665 bytes
+run lead handover --body-file "$TMP/hebrew.md"; rc "a Hebrew paragraph of 3,010 letters -> 0" 0 $?
+eq "it is stored as it was" same "$([ "$(last -r .body.text)" = "$(cat "$TMP/hebrew.md")" ] && echo same || echo changed)"
 run lead handover --text "x" --body-file "$TMP/brief.md"; rc "two briefs -> 2" 2 $?
 run lead handover --text "   "; rc "an empty brief -> 2" 2 $?
 run lead handover; rc "no brief -> 2" 2 $?

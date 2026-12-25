@@ -171,8 +171,9 @@ usage: jsw.sh [--url URL] <command>
                                         text); --text prints the text alone
   lead handover (--body-file F | --text T)
                                         the live lead writes its handover brief (a new version);
-                                        any other session is refused; over its budget (8,000
-                                        characters) refused, exit 5
+                                        any other session is refused; as long as it needs to be: only
+                                        one a start line can't carry (100,000 bytes with its command,
+                                        code and header) is refused, exit 5
   lead brief [--of ID] [--version N] [--text]
                                         a lead's handover brief alone, never the recap: by default
                                         the one this lead started after (whoami's
@@ -1439,7 +1440,9 @@ cmd_lead() {
         given=1; shift 2
       done
       [ -n "$(printf '%s' "$brief" | tr -d '[:space:]')" ] || die "$EX_USAGE" "lead handover needs the brief: --body-file F (- for stdin) or --text T"
-      _call PUT /api/v1/agent/lead/handover/ "$(jq -nc --arg t "$brief" '{text: $t}')"
+      # As a file: as an argument, a brief over 131,072 bytes would fail here, before the app can say its size; and
+      # jq 1.6's raw input (-R) damages a multi-byte letter that falls across 4,095 bytes of a line.
+      _call PUT /api/v1/agent/lead/handover/ "$(jq -nc --rawfile t <(printf '%s' "$brief") '{text: $t}')"
       _out ;;
     brief)
       # JSW-59: the brief alone (GET agent/lead/<id>/brief/, read scope), for a lead to read again
