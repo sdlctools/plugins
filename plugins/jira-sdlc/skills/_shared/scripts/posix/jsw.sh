@@ -178,6 +178,7 @@ usage: jsw.sh [--url URL] <command>
                                         session.lead.brief.of), its latest version; --text prints
                                         the text alone; exit 4 when it has none
   job …                                 a project's jobs (JSW-62); see below
+  machine …                             jobs version 2: a job driven by a state machine; see below
   playground list [--project SLUG]      the live playgrounds (JSW-122): id, name, project, state, URLs
   playground chat ID [--full]           a playground's chat (JSW-124): its turns, oldest first,
                                         each {id, status, message, reply, …}, the session the next
@@ -242,6 +243,29 @@ a job's manager run has, with its token):
                                         and branch removed, refused while it holds uncommitted or
                                         unpushed work (JSW-101): the user's; the lead's only under
                                         the away Wipe box or a wipe grant; never another agent's
+
+machine (jobs version 2: a state machine decides the steps, app runs do its agents' work, cards ask the user):
+  machine list                          the machines this app has, each with its input's schema and
+                                        what it starts as (roles: model, effort, tools)
+  machine start NAME [--set PATH=VALUE]… [--input-file F]
+                                        --project SLUG (or JSW_PROJECT): a job on it. Its input is
+                                        what the machine starts as, FILE's fields ('-' = stdin, JSON)
+                                        over it, then each --set: --set topic="Tea", --set
+                                        roles.checker.tools='["web"]' (VALUE is JSON, else a text).
+                                        The plan scope: the user's, the lead's
+  machine jobs [--project SLUG] [--waiting]
+                                        the jobs, newest first; --waiting: with a card to answer
+  machine show JOB                      the job: where it is, its card, its agents with their runs
+                                        (run show RUN), its steps, cost and output
+  machine answer CARD ANSWER [--note TEXT] [--data-file F] [--relayed]
+                                        answer a card (its id and its answers: show's card), once;
+                                        --data-file: what the user edited, as JSON. A card is the
+                                        user's: a session gives --relayed, the answer they gave in chat
+  machine wait JOB [--until card|end|change] [--timeout D] [--after N]
+                                        block until it has a card to answer (the default), it ended,
+                                        or any step; an ended or stuck job ends every wait
+  machine cancel JOB · machine retry JOB
+                                        cancel it, its agents stopped; a stuck job tries its step again
 
 backlog:
   list [--status S] [--urgency U] [--impact I] [--source S] [--q TEXT]
@@ -1438,6 +1462,126 @@ _job_woke() {   # UNTIL STATE → the wake reason, or nothing
   esac
 }
 
+# machine … (jobs version 2, the app's core/machine_job_views.py). Contract: jsw-api, the `machine` case.
+cmd_machine() {
+  local verb="${1-}" project="" args=() slug id; shift || true
+  while [ $# -gt 0 ]; do
+    case "$1" in --project) [ $# -ge 2 ] || usage; project="$2"; shift 2 ;; *) args+=("$1"); shift ;; esac
+  done
+  set -- ${args[@]+"${args[@]}"}
+  case "$verb" in
+    list)
+      [ $# -eq 0 ] || usage
+      _call GET "/api/v1/machines/"; _out ;;
+    start)
+      local name="" file="" sets='[]' given='{}' starts body
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --set)
+            [ $# -ge 2 ] || usage
+            case "$2" in ?*=*) : ;; *) die "$EX_USAGE" "--set PATH=VALUE" ;; esac
+            sets=$(jq -c --arg p "${2%%=*}" --arg v "${2#*=}" '. + [{p: ($p | split(".")), v: ($v | (try fromjson catch $v))}]' <<<"$sets")
+            shift 2 ;;
+          --input-file) [ $# -ge 2 ] || usage; file="$2"; shift 2 ;;
+          -*) usage ;;
+          *) [ -z "$name" ] || usage; name="$1"; shift ;;
+        esac
+      done
+      [ -n "$name" ] || die "$EX_USAGE" "machine start needs NAME (machine list names them)"
+      if [ -n "$file" ]; then
+        given=$(_read_file "$file" | jq -c 'if type == "object" then . else error("not an object") end' 2>/dev/null) \
+          || die "$EX_USAGE" "--input-file F: a JSON object, the job's input"
+      fi
+      slug=$(_project "$project") || exit $?
+      _call GET "/api/v1/machines/"
+      starts=$(jq -c --arg n "$name" 'first(.machines[] | select(.name == $n)) | .starts_as // {}' "$RESP_FILE")
+      [ -n "$starts" ] || die "$EX_NOTFOUND" "no machine '$name' (machine list names them)"
+      body=$(jq -nc --arg n "$name" --argjson s "$starts" --argjson g "$given" --argjson e "$sets" \
+        '{machine: $n, input: (reduce $e[] as $one ($s * $g; setpath($one.p; $one.v)))}' 2>/dev/null) \
+        || die "$EX_USAGE" "--set names a path the input doesn't have (machine list shows it)"
+      _call POST "/api/v1/projects/$slug/machine-jobs/" "$body"; _out ;;
+    jobs)
+      local waiting=0
+      while [ $# -gt 0 ]; do case "$1" in --waiting) waiting=1; shift ;; *) usage ;; esac; done
+      if [ "$waiting" = 1 ]; then
+        _call GET "/api/v1/machine-jobs/?waiting=1"
+        jq --arg p "$project" 'if $p == "" then . else .jobs |= map(select(.project == $p)) end' "$RESP_FILE"
+      elif [ -n "$project" ]; then
+        slug=$(_project "$project") || exit $?
+        _call GET "/api/v1/projects/$slug/machine-jobs/"; _out
+      else
+        _call GET "/api/v1/machine-jobs/"; _out
+      fi ;;
+    show)
+      [ $# -eq 1 ] || usage
+      _int JOB "$1"; _call GET "/api/v1/machine-jobs/$1/"; _out ;;
+    answer)
+      local card="" chosen="" note="" file="" data=null relayed=false
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --note)      [ $# -ge 2 ] || usage; note="$2"; shift 2 ;;
+          --data-file) [ $# -ge 2 ] || usage; file="$2"; shift 2 ;;
+          --relayed)   relayed=true; shift ;;
+          -*) usage ;;
+          *) if [ -z "$card" ]; then card="$1"; elif [ -z "$chosen" ]; then chosen="$1"; else usage; fi; shift ;;
+        esac
+      done
+      [ -n "$chosen" ] || die "$EX_USAGE" "machine answer CARD ANSWER (machine show's card has both)"
+      _int CARD "$card"
+      if [ -n "$file" ]; then
+        data=$(_read_file "$file" | jq -c . 2>/dev/null) && [ -n "$data" ] || die "$EX_USAGE" "--data-file F: JSON"
+      fi
+      _call POST "/api/v1/machine-jobs/cards/$card/answer/" "$(jq -nc --arg a "$chosen" --arg n "$note" --argjson d "$data" \
+        --argjson r "$relayed" '{answer: $a} + (if $n == "" then {} else {note: $n} end)
+          + (if $d == null then {} else {data: $d} end) + (if $r then {relayed: true} else {} end)')"
+      _out ;;
+    cancel|retry)
+      [ $# -eq 1 ] || usage
+      _int JOB "$1"; _call POST "/api/v1/machine-jobs/$1/$verb/" '{}'; _out ;;
+    wait) cmd_machine_wait "$@" ;;
+    *) usage ;;
+  esac
+}
+
+# machine wait: the job read, then again after each of its own events (MachineJob:ID), on the long-poll. A job already
+# where --until asks answers at once; `after` in the answer is the next wait's --after.
+cmd_machine_wait() {
+  local id="" until=card timeout=600 after="" hit=null woke deadline left w
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --until)   [ $# -ge 2 ] || usage; until="$2"; shift 2 ;;
+      --timeout) [ $# -ge 2 ] || usage; timeout=$(_seconds "$2") || exit $?; shift 2 ;;
+      --after)   [ $# -ge 2 ] || usage; after="$2"; _int --after "$after"; shift 2 ;;
+      -*) usage ;;
+      *) [ -z "$id" ] || usage; id="$1"; shift ;;
+    esac
+  done
+  [ -n "$id" ] || die "$EX_USAGE" "machine wait needs JOB"
+  _int JOB "$id"
+  case "$until" in card|end|change) : ;; *) die "$EX_USAGE" "--until is card, end or change" ;; esac
+  [ -n "$after" ] || { after=$(_newest_id "subject=MachineJob:$id") || exit $?; }
+  deadline=$(( $(date +%s) + timeout ))
+  while :; do
+    _call GET "/api/v1/machine-jobs/$id/"
+    woke=$(jq -r --arg u "$until" --argjson e "$hit" 'if .status == "ended" then "end" elif .status == "stuck" then "stuck"
+      elif $u == "card" and .card != null then "card" elif $u == "change" and $e != null then "change" else "" end' "$RESP_FILE")
+    if [ -n "$woke" ]; then
+      jq --arg w "$woke" --argjson e "$hit" --argjson a "$after" '{woke: $w, event: $e, job: ., after: $a}' "$RESP_FILE"; return
+    fi
+    while :; do
+      left=$(( deadline - $(date +%s) ))
+      if [ "$left" -le 0 ]; then
+        jq -n --argjson a "$after" --argjson j "$id" '{woke: "timeout", event: null, job: null, after: $a, id: $j}'; return
+      fi
+      w=$(( left < LONGPOLL_S ? left : LONGPOLL_S ))
+      _call GET "/api/v1/events/?subject=MachineJob:$id&after=$after&limit=200&wait=$w" "" $(( w + 30 ))
+      hit=$(jq -c '.results[-1] // null' "$RESP_FILE")
+      [ "$hit" = null ] || break
+    done
+    after=$(jq -r .id <<<"$hit")
+  done
+}
+
 # run resume RUN [--now] (JSW-65): the run's project from its detail, then the project's resume route. Without --now
 # it waits for the reset (refused when its resume is queued already); --now resumes at once, recorded as the user's
 # word that the usage window is open, under who this session is.
@@ -1821,7 +1965,7 @@ done
 cmd="$1"; shift
 case "$cmd" in
   help|-h|--help) usage ;;
-  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|teams|backlog|events|merge|entry|story|epic|recap|lead|job|playground) : ;;
+  login|logout|whoami|version|status|issue|run|runs|wait|ask|approve|teams|backlog|events|merge|entry|story|epic|recap|lead|job|machine|playground) : ;;
   *) usage ;;
 esac
 if [ "$cmd" = logout ]; then _ready nohandshake; else _ready; fi
@@ -1854,5 +1998,6 @@ case "$cmd" in
   recap)   cmd_recap "$@" ;;
   lead)    cmd_lead "$@" ;;
   job)     cmd_job "$@" ;;
+  machine) cmd_machine "$@" ;;
   playground) cmd_playground "$@" ;;
 esac

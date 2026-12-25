@@ -273,13 +273,14 @@ G="$LAB/gproj"; mkdir -p "$G/.jst"; git -C "$G" init -q; git -C "$G" remote add 
 cp "$J/.jst/jira-sdlc-tools.env" "$J/.jst/.gitignore" "$G/.jst/"; cp "$J/.jst/jira-sdlc-tools.local.env" "$G/.jst/"
 mkdir -p "$LAB/gbin"
 { printf '#!/usr/bin/env bash\n[ "${GH_TOKEN:-}" = dummy ] || { echo "fake gh: no project PAT" >&2; exit 4; }\ncase "$*" in\n'
-  for c in actions-runs actions-jobs pr-view base-tip review-status; do
+  for c in actions-runs actions-jobs pr-view base-tip pr-merged-at review-status; do
     case $c in
       review-status) a="api graphql -f query=$REVIEW_Q" ;;
       actions-runs) a='api repos/acme/app/actions/runs?head_sha=0123456789abcdef0123456789abcdef01234567&per_page=100' ;;
       actions-jobs) a='api repos/acme/app/actions/runs/501/jobs?per_page=100' ;;
       pr-view) a='pr view 7 -R acme/app --json files,additions,deletions,changedFiles,mergeable,mergeStateStatus,headRefOid' ;;
       base-tip) a='api repos/acme/app/branches/development --jq .commit.sha' ;;
+      pr-merged-at) a='api repos/acme/app/pulls/7 --jq .merged_at' ;;
     esac
     printf '  "%s") cat <<'"'"'BODY'"'"'\n%s\nBODY\n  ;;\n' "$(printf '%s' "$a" | sed 's/[\\"$`]/\\&/g')" "$(contract_body gh "$c" | sed '/^exit=/d')"
   done
@@ -290,6 +291,7 @@ contract_run gh actions-runs ghx api "repos/acme/app/actions/runs?head_sha=01234
 contract_run gh actions-jobs ghx api "repos/acme/app/actions/runs/501/jobs?per_page=100"
 contract_run gh pr-view ghx pr view 7 -R acme/app --json files,additions,deletions,changedFiles,mergeable,mergeStateStatus,headRefOid
 contract_run gh base-tip ghx api repos/acme/app/branches/development --jq .commit.sha
+contract_run gh pr-merged-at ghx api repos/acme/app/pulls/7 --jq .merged_at
 contract_run gh review-status ghx api graphql -f "query=$REVIEW_Q"
 contract_run gh api-error ghx api repos/acme/app/actions/runs/999/jobs
 
@@ -399,6 +401,32 @@ login_request_reads() {
   grep -qF '[Xx]-[Jj][Ss][Ww]-[Ee][Nn][Dd][Ss]-[Ii][Nn]:' "$f" && echo 'header X-Jsw-Ends-In'
 }
 contract_run jsw-api login-request login_request_reads
+# Jobs version 2: each machine verb's route, what it sends and what it reads (a line only when its literal is there; a
+# job the app answers is printed whole, so its keys are the ones machine wait reads and the help names).
+machine_reads() {
+  local f="$P/jsw.sh" start=0 answer=0
+  grep -qF '_call GET "/api/v1/machines/"; _out ;;' "$f" && echo 'GET /api/v1/machines/'
+  grep -qF "first(.machines[] | select(.name == \$n)) | .starts_as // {}" "$f" && echo 'reads .machines[].name .machines[].starts_as .machines[].error'
+  grep -qF '_call POST "/api/v1/projects/$slug/machine-jobs/" "$body"; _out ;;' "$f" && start=1
+  [ "$start" = 1 ] && echo 'POST /api/v1/projects/<slug>/machine-jobs/'
+  grep -qF "'{machine: \$n, input: (" "$f" && echo 'sends .machine .input'
+  [ "$start" = 1 ] && echo 'reads .id .status .at .card'
+  grep -qF '_call GET "/api/v1/projects/$slug/machine-jobs/"; _out' "$f" \
+    && printf '%s\n' 'GET /api/v1/projects/<slug>/machine-jobs/' 'reads .jobs[].id .jobs[].project'
+  grep -qF '_call GET "/api/v1/machine-jobs/?waiting=1"' "$f" && echo 'GET /api/v1/machine-jobs/?waiting=1'
+  grep -qF '.jobs |= map(select(.project == $p))' "$f" && echo 'reads .jobs[].id .jobs[].project .jobs[].card.id .jobs[].card.answers'
+  grep -qF '_call POST "/api/v1/machine-jobs/cards/$card/answer/" "$(jq -nc' "$f" && answer=1
+  [ "$answer" = 1 ] && echo 'POST /api/v1/machine-jobs/cards/<card>/answer/'
+  grep -qF "'{answer: \$a} + (if \$n" "$f" && grep -qF '{note: $n}' "$f" && grep -qF '{data: $d}' "$f" \
+    && grep -qF '{relayed: true}' "$f" && echo 'sends .answer .note .data .relayed'
+  [ "$answer" = 1 ] && echo 'reads .id .status .at .card'
+  grep -qF '_call GET "/api/v1/machine-jobs/$1/"; _out' "$f" && echo 'GET /api/v1/machine-jobs/<id>/'
+  grep -qF 'elif $u == "card" and .card != null then "card"' "$f" && echo 'reads .id .status .at .card .blocks .steps .output'
+  grep -qF '/api/v1/events/?subject=MachineJob:$id&after=$after' "$f" && echo 'event machine_job.moved .payload.to'
+  grep -qF '_call POST "/api/v1/machine-jobs/$1/$verb/" '"'{}'"'; _out ;;' "$f" && grep -qE '^    cancel\|retry\)$' "$f" \
+    && printf '%s\n' 'POST /api/v1/machine-jobs/<id>/cancel/' 'reads .id .status' 'POST /api/v1/machine-jobs/<id>/retry/'
+}
+contract_run jsw-api machine machine_reads
 
 # The credential profile, as the app writes it: the plugin's reader reads every key from it.
 PROFILES="$XDG_CONFIG_HOME/jira-sdlc/profiles"; mkdir -p "$PROFILES"; chmod 700 "$XDG_CONFIG_HOME/jira-sdlc" "$PROFILES"

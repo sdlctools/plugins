@@ -952,6 +952,16 @@ jsw [--url URL] <command>
   job resume [JOB]                           POST jobs/JOB/resume/ {now: true}
   job wipe [JOB]                             POST jobs/JOB/environment/wipe/ (JSW-101: an ended job's environment; the
                                              user's, or the lead's under its away Wipe box or a wipe grant)
+  machine list                               GET machines/ {machines: [{name, title, input, starts_as, roles, error}]}
+  machine start NAME [--set PATH=VALUE]… [--input-file F|-]
+                                             POST projects/<slug>/machine-jobs/ {machine, input} (plan)
+  machine jobs [--project SLUG] [--waiting]  GET machine-jobs/ (?waiting=1) · GET projects/<slug>/machine-jobs/
+  machine show JOB                           GET machine-jobs/JOB/
+  machine answer CARD ANSWER [--note T] [--data-file F|-] [--relayed]
+                                             POST machine-jobs/cards/CARD/answer/ {answer, note?, data?, relayed?}
+  machine wait JOB [--until card|end|change] [--timeout D] [--after N]
+                                             the long-poll on the job's own events, GET events/?subject=MachineJob:JOB&wait=
+  machine cancel JOB · machine retry JOB     POST machine-jobs/JOB/cancel/ · POST machine-jobs/JOB/retry/ (plan)
   playground list [--project SLUG]           GET active/'s playgrounds (JSW-122)
   playground chat ID [--full]                GET playgrounds/ID/chat/: its turns (each {id, status, message, reply, …}),
                                              resume (the session the next message resumes: {session_id, turns,
@@ -1140,6 +1150,25 @@ jsw [--url URL] <command>
   `question add ID --text T [--suggestion S | --suggestion-file F]`,
   `question withdraw ID N [--reason R]`; `question list` is the "waiting on you" list
   across every project.
+
+- **Jobs, version 2** (`machine …`): a job whose steps a state machine decides (the
+  first: `web-research`, planner → the user's card → researchers → checker → writer →
+  the user's card). It runs by itself between cards; each agent is an app run
+  (`machine show` names it, `run show RUN`), with the model, effort and tools its role
+  was given at the start: `web` (search, open pages), `project` (read the project's
+  files, never its secrets), or none. **A card is the user's**: a session relays the
+  answer they gave in chat (`--relayed`, recorded as theirs), and is refused (`5`)
+  without it. A `stuck` job says why in `error`: `machine retry` or `machine cancel`.
+  One whole job:
+
+  ```bash
+  jsw.sh machine start web-research --project app --set topic="Tea" --set roles.checker.model=sonnet
+  jsw.sh machine wait 7                      # woke: card, its questions in job.blocks[-1].show
+  jsw.sh machine answer 31 approve --relayed # 31: job.card.id
+  jsw.sh machine wait 7                      # the report's card
+  jsw.sh machine answer 38 approve --relayed
+  jsw.sh machine show 7                      # output.report
+  ```
 
 - **Jobs** (JSW-62): work for the system itself (an architecture review, an
   investigation, an audit) as a project's job: a skill or a prompt, a manager and

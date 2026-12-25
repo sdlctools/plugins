@@ -35,6 +35,8 @@
 #
 # Requires: git ≥ 2.38 (merge-tree --write-tree), jq. bash 3.2-safe (no declare -A, no mapfile).
 
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # fetch_again
+
 MC_KEYRE='[A-Za-z][A-Za-z0-9]*-[0-9]+'
 MC_FIELDS='summary,issuetype,status,parent,issuelinks'
 
@@ -286,7 +288,7 @@ mc_parent_ref() {
     sha=$(jq -r --arg b "$(mc_root_branch "$3" "$4")" --arg m "$3" '.[$b][$m] // ""' "$MC_DIR/pointers.json") || { printf 'pointers.json'; return 1; }
     if [ -n "$sha" ]; then
       git -C "$1" cat-file -e "$sha^{commit}" 2>/dev/null \
-        || { $TMOUT_CMD git -C "$1" fetch -q origin 2>/dev/null; git -C "$1" cat-file -e "$sha^{commit}" 2>/dev/null; } \
+        || { fetch_again $TMOUT_CMD git -C "$1" fetch -q origin 2>/dev/null; git -C "$1" cat-file -e "$sha^{commit}" 2>/dev/null; } \
         || { printf '%s' "$sha"; return 1; }
       printf '%s' "$sha"; return 0
     fi
@@ -325,7 +327,7 @@ mc_repo() {
   if [ "$role" = root ]; then   # fetched already, before the Jira read (mc_collect)
     [ -z "$MC_ROOT_FETCH_ERR" ] || { mc_fail "fetch failed: $MC_ROOT_FETCH_ERR"; return; }
   else
-    $TMOUT_CMD git -C "$dir" fetch -q --prune origin 2>"$ERRF" || { mc_fail "fetch failed: $(mc_err)"; return; }
+    fetch_again $TMOUT_CMD git -C "$dir" fetch -q --prune origin 2>"$ERRF" || { mc_fail "fetch failed: $(mc_err)"; return; }
   fi
   br=$(mc_branches "$dir") || { mc_fail "its branches can't be listed: read again"; return; }
   if [ -n "$MC_STORY" ]; then
@@ -669,7 +671,7 @@ mc_collect() {
   # its record of the refresh features it created (machine/refresh.sh), which the Jira search reconciles with. Glob
   # refspecs, so none yet is no error.
   MC_ROOT_FETCH_ERR=""
-  $TMOUT_CMD git -C "$ROOT" fetch -q --prune origin "+refs/heads/*:refs/remotes/origin/*" "+refs/jsw/posted/*:refs/jsw/posted/*" \
+  fetch_again $TMOUT_CMD git -C "$ROOT" fetch -q --prune origin "+refs/heads/*:refs/remotes/origin/*" "+refs/jsw/posted/*:refs/jsw/posted/*" \
       "+refs/jsw/created/*:refs/jsw/created/*" "+refs/jsw/qa/*:refs/jsw/qa/*" "+refs/jsw/lock/*:refs/jsw/locks/*" 2>"$ERRF" \
     || MC_ROOT_FETCH_ERR=$(mc_err)
   mc_jira "$1"

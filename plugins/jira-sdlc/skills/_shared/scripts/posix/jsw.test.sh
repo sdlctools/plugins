@@ -425,6 +425,20 @@ class H(BaseHTTPRequestHandler):
             if rest == "agents/":
                 return self.send(201, {"id": 41, "kind": "agent", "job": jid, "job_node": body["node"], "sent": body})
             return self.send(200, {"id": jid, "state": CONFIG.get("job", "planning"), "sent": body, "route": rest})
+        # Jobs version 2: job 5's state is CONFIG["machine"] ({status, at, card}); job 6 refuses.
+        shown = {"status": "running", "at": "planning", "card": None, **CONFIG.get("machine", {})}
+        if p == "/api/v1/machines/":
+            return self.send(200, {"machines": [{"name": "web-research", "error": "", "starts_as": {
+                "topic": "t", "extraRounds": 1, "roles": {"writer": {"model": "opus", "tools": []}}}}]})
+        if p in ("/api/v1/projects/p/machine-jobs/", "/api/v1/machine-jobs/"):
+            if m == "POST":
+                return self.send(201, {"id": 5, **shown, "sent": body})
+            return self.send(200, {"jobs": [{"id": 5, "project": "p", **shown}, {"id": 7, "project": "q", **shown}]})
+        jm = re.match(r"^/api/v1/machine-jobs/(cards/)?(\d+)/(.*)$", p)
+        if jm:
+            if m == "POST" and int(jm.group(2)) == 6:
+                return self.send(409, {"error": "this card is answered already: approve, by admin"})
+            return self.send(200, {"id": 5, **shown, "sent": body})
         return self.send(500, "<h1>stub: no route</h1>", "text/html")
 
     do_GET = do_POST = do_PATCH = do_PUT = handle_any
@@ -1132,6 +1146,49 @@ wait "$EMIT"
 eq "it wakes on its job's reporting, not another job's event" "agents:job.reporting:5" "$(jq -r '"\(.woke):\(.event.type):\(.event.subject_id)"' "$OUT")"
 run job wait 5 --until end --timeout 1 --after 100000; eq "a wait that times out says so" "timeout" "$(jq -r .woke "$OUT")"
 stub config '{"job": "planning"}'
+
+# 12b. machine (jobs version 2) ---------------------------------------------------
+run machine list; rc "machine list -> 0" 0 $?
+run machine start; rc "machine start without a machine -> 2" 2 $?
+run machine start web-research; rc "machine start without a project -> 2" 2 $?
+run machine start nope --project p; rc "a machine that isn't there -> 4" 4 $?
+run machine start web-research --project p --set topic="Tea = leaves" --set roles.writer.tools='["project"]' --set extraRounds=0
+rc "machine start -> 0" 0 $?
+eq "its input: what it starts as, with what was set" '{"machine":"web-research","input":{"topic":"Tea = leaves","extraRounds":0,"roles":{"writer":{"model":"opus","tools":["project"]}}}}' "$(last -c .body)"
+printf '{"topic": "Coffee", "roles": {"writer": {"model": "haiku"}}}' >"$TMP/input.json"
+run machine start web-research --project p --input-file "$TMP/input.json" --set topic=Tea
+eq "a file's fields over them, then --set" '{"topic":"Tea","extraRounds":1,"roles":{"writer":{"model":"haiku","tools":[]}}}' "$(last -c .body.input)"
+run machine start web-research --project p --set topic=false --set extraRounds=null
+eq "false and null are values, not texts" '[false,null]' "$(last -c '[.body.input.topic, .body.input.extraRounds]')"
+run machine start web-research --project p --set topic; rc "a --set with no value -> 2" 2 $?
+run machine start web-research --project p --set topic.x=1; rc "a --set of a path that isn't one -> 2" 2 $?
+printf '[]' >"$TMP/list.json"
+run machine start web-research --project p --input-file "$TMP/list.json"; rc "an input that isn't an object -> 2" 2 $?
+run machine jobs; eq "machine jobs: every project's" "5 7" "$(jq -r '[.jobs[].id] | join(" ")' "$OUT")"
+run machine jobs --project p; eq "one project's" "GET /api/v1/projects/p/machine-jobs/" "$(last -r '.method + " " + .path')"
+run machine jobs --waiting --project p; eq "the waiting ones, of one project" "5" "$(jq -r '[.jobs[].id] | join(" ")' "$OUT")"
+run machine show 5; eq "machine show" "GET /api/v1/machine-jobs/5/" "$(last -r '.method + " " + .path')"
+run machine show x; rc "a job that isn't a number -> 2" 2 $?
+printf '[{"id": "q1", "text": "Who?"}]' >"$TMP/data.json"
+run machine answer 9 approve --data-file "$TMP/data.json" --relayed; rc "machine answer -> 0" 0 $?
+eq "the answer, what was edited, relayed" 'POST /api/v1/machine-jobs/cards/9/answer/ {"answer":"approve","data":[{"id":"q1","text":"Who?"}],"relayed":true}' "$(last -r '.method + " " + .path + " " + (.body | tojson)')"
+run machine answer 9 change --note "Shorter"; eq "a note" '{"answer":"change","note":"Shorter"}' "$(last -c .body)"
+run machine answer 9; rc "an answer that isn't said -> 2" 2 $?
+run machine answer 6 approve; rc "a card answered already -> 5" 5 $?
+run machine cancel 5; eq "machine cancel" "POST /api/v1/machine-jobs/5/cancel/" "$(last -r '.method + " " + .path')"
+run machine retry 5; eq "machine retry" "POST /api/v1/machine-jobs/5/retry/" "$(last -r '.method + " " + .path')"
+stub config '{"machine": {"card": {"id": 9, "answers": ["approve"]}}}'
+run machine wait 5; eq "machine wait: a card is there already" "card:9" "$(jq -r '"\(.woke):\(.job.card.id)"' "$OUT")"
+stub config '{"machine": {"status": "stuck"}}'
+run machine wait 5 --until end; eq "a stuck job ends every wait" "stuck" "$(jq -r .woke "$OUT")"
+stub config '{"machine": {}}'
+run machine wait 5 --until sideways; rc "a bad --until -> 2" 2 $?
+( sleep 1; stub emit '{"type": "machine_job.moved", "subject_type": "MachineJob", "subject_id": 6, "payload": {}}'
+  stub emit '{"type": "machine_job.moved", "subject_type": "MachineJob", "subject_id": 5, "payload": {"to": "searching"}}' ) & EMIT=$!
+run machine wait 5 --until change --timeout 20
+wait "$EMIT"
+eq "it wakes on its own job's step" "change:searching" "$(jq -r '"\(.woke):\(.event.payload.to)"' "$OUT")"
+run machine wait 5 --timeout 1 --after 100000; eq "a wait that times out says so" "timeout" "$(jq -r .woke "$OUT")"
 
 # 13. wait --mine (JSW-111) -------------------------------------------------
 # Every live run of the calling session's, the set read again as it goes. Last: its events would move the cursors

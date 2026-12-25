@@ -12,7 +12,8 @@
 # `.jst/bootstrap.sh` (`JST_ISSUE_KEY` empty, its output on stderr). key=value lines: `playground=`, `branch=`, `base=`,
 # `worktree=`, `members=`, `instance=` (`-` when none), `bootstrap=` (`ok`: started, or the hook ran; `failed`; `absent`:
 # no stack and no hook; `skipped`: the clone failed), `urls=` (the start's `{"instance": N, "urls": …}` line, or the
-# hook's `{"urls": …}`, `-` when none). Exit 0 ready; 3 made but not ready, `reason=` saying why (the
+# hook's `{"urls": …}`, `-` when none). Exit 0 ready; 3 made but not ready, `reason=` saying why: what failed, the step, then
+# that step's own `NOT DONE: <what>: <recipe>` lines, `; ` between two, or `its output says why` when it printed none (the
 # worktree stands: Discard removes it; jira-sdlc's own part failing after the clone made it is this too, `bootstrap=skipped`,
 # `reason=made, but …`); 1 refused, `error=` alone, nothing made (an invalid name, the worktree already
 # there, a ./stack under an older contract: regenerate it with /stack:build, the clone refused, not the main checkout); 2 a
@@ -56,12 +57,14 @@ members=app server
 instance=129
 bootstrap=failed
 urls=-
-reason=./stack start --instance 129 exited 1 at "Start the services" (its output is above, on stderr)
+reason=./stack start --instance 129 exited 1 at "Start the services": NOT DONE: the main checkout's database isn't running: start it there, then start again
 stderr: ::step::Make the worktree
 stderr: ::step::Bootstrap instance 129
 stderr: start: instance=129 in worktree-playground-scratch
+stderr: NOT DONE: an earlier step's, not why this one failed
 stderr: ::step::Start the services
 stderr: start: failing on purpose
+stderr: NOT DONE: the main checkout's database isn't running: start it there, then start again
 stderr: ::step-failed::Start the services (exit 1)
 exit=3
 
@@ -74,7 +77,7 @@ members=app server
 instance=130
 bootstrap=skipped
 urls=-
-reason=./stack clone failed at "Bootstrap instance 130" (its output is above, on stderr)
+reason=./stack clone failed at "Bootstrap instance 130": its output says why
 stderr: ::step::Make the worktree
 stderr: ::step::Bootstrap instance 130
 stderr: ::step-failed::Bootstrap instance 130 (exit 1)

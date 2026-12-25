@@ -1,7 +1,7 @@
 # contract: jsw-api
 # kind: script
 # source: skills/_shared/scripts/posix/jsw.sh
-# parser: core/version.py (API_VERSION), core/events.py (EVENTS_VERSION), core/agent_views.py (AgentRunsView), core/setup_runs.py (queue_run's run.queued), core/landing.py (agent_landings, landing_payload, queue_landing's landing.queued), core/views.py (LandingDetailView, IssueMergeView), core/playground_chat.py (read, turn_payload; core/views.py's PlaygroundChatView), core/playground_agents.py (link; core/views.py's PlaygroundAgentsView), core/backlog_views.py (ProjectBacklogActions; core/backlog.py's edit, merge, reject, reopen, done_by_issue, item_payload), core/setup_views.py (run_relink; core/setup_runs.py's relink, detail), core/login_request_views.py (core/login_requests.py's ask, state_of, collect), core/front_door.py (X-Jsw-Ends-In)
+# parser: core/version.py (API_VERSION), core/events.py (EVENTS_VERSION), core/agent_views.py (AgentRunsView), core/setup_runs.py (queue_run's run.queued), core/landing.py (agent_landings, landing_payload, queue_landing's landing.queued), core/views.py (LandingDetailView, IssueMergeView), core/playground_chat.py (read, turn_payload; core/views.py's PlaygroundChatView), core/playground_agents.py (link; core/views.py's PlaygroundAgentsView), core/backlog_views.py (ProjectBacklogActions; core/backlog.py's edit, merge, reject, reopen, done_by_issue, item_payload), core/machine_job_views.py (row, detail, machine_payload), core/setup_views.py (run_relink; core/setup_runs.py's relink, detail), core/login_request_views.py (core/login_requests.py's ask, state_of, collect), core/front_door.py (X-Jsw-Ends-In)
 # checked-by: scripts/check-contracts.sh
 # what: the other way round (JSW-43): jsw.sh is a session's command over the app's API, and the app serves it. Every
 # call first reads `GET status/version/`, `{api, events}`, and stops (exit 7) unless both are the ones jsw.sh speaks
@@ -43,6 +43,10 @@
 # `allowed`, `denied`, `ended`, `collected`; never the token) and, once allowed, collects the token with that secret,
 # once (409 when it isn't allowed, or was collected). The last line is the header on every answer to a session near its
 # end, the seconds it has left; an app without it sends none.
+# `machine` is jobs version 2 (`machine …`): the machines with what each starts as, a job started on one (the plan scope),
+# read, its card answered (by the user, or `relayed`: a session's own answer is 403), cancelled and retried; `machine
+# wait` reads the job again after each of its own events (MachineJob:<id>), of which every step is one. `status` is
+# running, stuck or ended; `card` is null while nothing waits on the user.
 
 === handshake
 {"api": 1, "events": 1}
@@ -116,6 +120,27 @@ POST /api/v1/agent/requests/collect/
 sends .secret
 reads .token .session
 header X-Jsw-Ends-In
+exit=0
+
+=== machine
+GET /api/v1/machines/
+reads .machines[].name .machines[].starts_as .machines[].error
+POST /api/v1/projects/<slug>/machine-jobs/
+sends .machine .input
+reads .id .status .at .card
+GET /api/v1/projects/<slug>/machine-jobs/
+reads .jobs[].id .jobs[].project
+GET /api/v1/machine-jobs/?waiting=1
+reads .jobs[].id .jobs[].project .jobs[].card.id .jobs[].card.answers
+POST /api/v1/machine-jobs/cards/<card>/answer/
+sends .answer .note .data .relayed
+reads .id .status .at .card
+GET /api/v1/machine-jobs/<id>/
+reads .id .status .at .card .blocks .steps .output
+event machine_job.moved .payload.to
+POST /api/v1/machine-jobs/<id>/cancel/
+reads .id .status
+POST /api/v1/machine-jobs/<id>/retry/
 exit=0
 
 === entry-confirm
