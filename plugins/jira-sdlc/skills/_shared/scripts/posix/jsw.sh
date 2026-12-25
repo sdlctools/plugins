@@ -97,7 +97,8 @@ usage: jsw.sh [--url URL] <command>
   run executor|reviewer KEY [--note FILE] [--revise|--fresh] [--profile NAME]
                                         queue a run in the issue's instance; --revise resumes
                                         the latest run's session with the note
-  run show RUN                          a run, its outcome, report, PRs, cost and asks
+  run show RUN                          a run, its outcome, report, PRs, cost and asks, and the
+                                        subagents it went on without (unfinished_subagents)
   run relink RUN                        read a finished run's record from the world again
                                         (JSW-128): an assigner's issues from Jira (those its
                                         account created in the run's window), an executor's or
@@ -181,7 +182,9 @@ usage: jsw.sh [--url URL] <command>
   machine …                             jobs version 2: a job driven by a state machine; see below
   playground list [--project SLUG]      the live playgrounds (JSW-122): id, name, project, state, URLs
   playground chat ID [--full]           a playground's chat (JSW-124): its turns, oldest first,
-                                        each {id, status, message, reply, …}, the session the next
+                                        each {id, status, message, reply, …, unfinished_subagents:
+                                        those that stopped or failed in it and never finished, [{id,
+                                        description, state, parent}]}, the session the next
                                         message resumes (resume: {session_id, turns, context,
                                         window}, null when it starts one), and why no message can
                                         be sent now (refusal, "" when one can); --full: each turn as
@@ -1853,7 +1856,8 @@ cmd_entry() {
 # run of the app's (kind playground): `say` queues the next one, `wait RUN --until end` follows it, `chat` reads the
 # reply. ID is the playground's instance id (`list`, or the playground page's URL).
 # A lead's subagent works from the lead's own folder, so only the lead can say where: `agent` links it by its id.
-_CHAT_TURN_JQ='{id, status, outcome, message, reply, error, waiting, requested_by, created, finished, cost_usd}'
+# `unfinished_subagents`: those that stopped or failed in the turn and never finished (null: an older app).
+_CHAT_TURN_JQ='{id, status, outcome, message, reply, error, unfinished_subagents, waiting, requested_by, created, finished, cost_usd}'
 
 cmd_playground() {
   local sub="${1-}"; shift || true

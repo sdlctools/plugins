@@ -259,7 +259,8 @@ class H(BaseHTTPRequestHandler):
             turn = {"id": 60, "kind": "playground", "status": "done", "outcome": "", "message": "Move the tabs.",
                     "reply": "Moved them; committed abc123.", "error": "", "waiting": 0, "requested_by": "s",
                     "created": "2026-12-12T00:00:00Z", "finished": "2026-12-12T00:05:00Z", "cost_usd": 0.4,
-                    "session_id": "s-60", "allowed_tools": []}
+                    "session_id": "s-60", "allowed_tools": [], "unfinished_subagents": [
+                        {"id": "a1f0", "description": "Reader 1", "state": "limit", "parent": ""}]}
             if m == "GET":
                 return self.send(200, {"playground": {"id": 40, "kind": "playground", "name": "tab-layout"},
                                        "session_id": "s-60", "live": None, "refusal": "", "count": 1, "turns": [turn]})
@@ -1407,6 +1408,7 @@ run playground list --project o; eq "--project keeps one's" '[41]' "$(jq -c '[.p
 run playground chat 40; rc "playground chat -> 0" 0 $?
 eq "it reads the chat's route" '["GET","/api/v1/playgrounds/40/chat/"]' "$(last -c '[.method, .path]')"
 eq "each turn's message and reply" '[60,"Move the tabs.","Moved them; committed abc123."]' "$(jq -c '.turns[0] | [.id, .message, .reply]' "$OUT")"
+eq "and the subagents it went on without" '[["a1f0","limit"]]' "$(jq -c '[.turns[0].unfinished_subagents[] | [.id, .state]]' "$OUT")"
 eq "trimmed: no run payload beyond the turn's" 'null' "$(jq -c '.turns[0].allowed_tools' "$OUT")"
 eq "and why a message can or can't be sent" '""' "$(jq -c .refusal "$OUT")"
 run playground chat 40 --full; eq "--full: each turn as the app gives it" '[]' "$(jq -c '.turns[0].allowed_tools' "$OUT")"

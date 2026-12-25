@@ -1,7 +1,7 @@
 # contract: jsw-api
 # kind: script
 # source: skills/_shared/scripts/posix/jsw.sh
-# parser: core/version.py (API_VERSION), core/events.py (EVENTS_VERSION), core/agent_views.py (AgentRunsView), core/setup_runs.py (queue_run's run.queued), core/landing.py (agent_landings, landing_payload, queue_landing's landing.queued), core/views.py (LandingDetailView, IssueMergeView), core/playground_chat.py (read, turn_payload; core/views.py's PlaygroundChatView), core/playground_agents.py (link; core/views.py's PlaygroundAgentsView), core/backlog_views.py (ProjectBacklogActions; core/backlog.py's edit, merge, reject, reopen, done_by_issue, item_payload), core/machine_job_views.py (row, detail, machine_payload), core/setup_views.py (run_relink; core/setup_runs.py's relink, detail), core/login_request_views.py (core/login_requests.py's ask, state_of, collect), core/front_door.py (X-Jsw-Ends-In)
+# parser: core/version.py (API_VERSION), core/events.py (EVENTS_VERSION), core/agent_views.py (AgentRunsView), core/setup_runs.py (queue_run's run.queued), core/landing.py (agent_landings, landing_payload, queue_landing's landing.queued), core/views.py (LandingDetailView, IssueMergeView), core/playground_chat.py (read, turn_payload; core/views.py's PlaygroundChatView), core/playground_agents.py (link; core/views.py's PlaygroundAgentsView), core/backlog_views.py (ProjectBacklogActions; core/backlog.py's edit, merge, reject, reopen, done_by_issue, item_payload), core/machine_job_views.py (row, detail, machine_payload), core/setup_views.py (run_relink; core/setup_runs.py's relink, detail; core/run_subagents.py), core/login_request_views.py (core/login_requests.py's ask, state_of, collect), core/front_door.py (X-Jsw-Ends-In)
 # checked-by: scripts/check-contracts.sh
 # what: the other way round (JSW-43): jsw.sh is a session's command over the app's API, and the app serves it. Every
 # call first reads `GET status/version/`, `{api, events}`, and stops (exit 7) unless both are the ones jsw.sh speaks
@@ -23,8 +23,8 @@
 # a playground's session (the run scope; 409 while a turn is under way, with why), `fresh: true` (`--fresh`, backlog 688)
 # to start a new session instead of resuming the last, `anyway: true` (`--anyway`) to go on beside a linked subagent at
 # work there (409 without it), answered with the turn (a run: its id is `wait`'s RUN), and the
-# chat read back, each turn's message and reply, the refusal ("" when a message can be sent) and `resume` (the session
-# the next message resumes, null when it starts one). The app also takes `chat`, `profile` and `subagents` (a worker
+# chat read back, each turn's message, reply and `unfinished_subagents` (as `run-show` has them), the refusal ("" when a
+# message can be sent) and `resume` (the session the next message resumes, null when it starts one). The app also takes `chat`, `profile` and `subagents` (a worker
 # profile's id, or "same": what the chat's subagents run on from this message on), which jsw doesn't send yet (backlog
 # 945), and answers each turn, and each of `chats`, with its `subagents` ({profile, model, effort}, null = as the chat).
 # `playground-agent` is `playground agent`: a lead's subagent linked to the playground it works in, by the id the Agent
@@ -35,6 +35,10 @@
 # `backlog` (JSW-127) is the lead's writes on an item: `backlog edit` (a PATCH: `refs` sent only by --no-refs, empty,
 # `add_refs` by --ref, added after it), `merge`, `reject`, `reopen` and `done` (done by an issue: planned with its key),
 # each route and the keys it sends, and the item's keys it is answered with (jsw prints the item as the app answers it).
+# `run-show` is `run show RUN`, printed as the app answers it. `unfinished_subagents`: the subagents that stopped or failed
+# in the run and never finished since, `[{id, description, state, parent}]`, `state` `limit` (the plan's usage limit),
+# `failed`, `stopped` or `lost` (cut off), `parent` the subagent that started it ("" for the session itself); [] while it is
+# under way, and when all finished.
 # `relink` (JSW-128) is `run relink RUN`: the run's project read from its detail, then the relink route (the plan
 # scope), answered with the run as `run show` has it, its record read from the world again (an assigner's issue_keys
 # from Jira, an executor's or a reviewer's prs and pr_url from GitHub), and `relinked`: what it read and what moved.
@@ -74,7 +78,7 @@ POST /api/v1/playgrounds/<id>/chat/
 sends .message .fresh .anyway
 reads .id .status
 GET /api/v1/playgrounds/<id>/chat/
-reads .turns[].id .turns[].status .turns[].message .turns[].reply .refusal .live .resume
+reads .turns[].id .turns[].status .turns[].message .turns[].reply .turns[].unfinished_subagents .refusal .live .resume
 GET /api/v1/active/
 reads .playgrounds[].id .playgrounds[].name .playgrounds[].project.slug
 exit=0
@@ -100,6 +104,11 @@ reads .status
 POST /api/v1/projects/<slug>/backlog/items/<id>/done/
 sends .issue
 reads .status .issue_keys .issues
+exit=0
+
+=== run-show
+GET /api/v1/runs/<id>/
+reads .id .status .outcome .report .unfinished_subagents
 exit=0
 
 === relink
