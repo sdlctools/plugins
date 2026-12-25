@@ -65,9 +65,16 @@ yet (statuscheck's `story_machine` row says so), so run it under WSL.
   steps show it; 3a's idempotency check and the verdict-comment detection
   both key on it. Both verdicts land as **review comments** rather than review states,
   and the Jira transition is the actual workflow gate — 3d says why.
+- **`<RUN_DIR>`** is `/tmp/jira-sdlc-${CLAUDE_SESSION_ID}`, this conversation's own
+  folder. Every file this run writes to post goes there, under the name its step
+  gives; the Write tool makes the folder, and a resumed run finds its own files
+  in it. Never a bare `/tmp/<KEY>-…` name: an older run's file may be there, Write
+  refuses it, and the post would send that older text. So **post a file only once
+  its Write succeeded**. An id that isn't filled in, and what to do when the wrong
+  text was posted: `../_shared/jira-api-reference.md` §11.
 - **Body mechanics** (`../_shared/jira-api-reference.md` §11, which owns
-  them): every body this skill posts is multi-line and goes to a temp file
-  passed as `--body-file` — Jira comments via `jira.sh --role reviewer issue comment add <KEY> --body-file <file>`, GitHub ones via `gh.sh pr review` /
+  them): every body this skill posts is multi-line and goes to a file in
+  `<RUN_DIR>` passed as `--body-file` — Jira comments via `jira.sh --role reviewer issue comment add <KEY> --body-file <file>`, GitHub ones via `gh.sh pr review` /
   `gh.sh pr create`. Never inline `--body "…"`: `gh` accepts it, and backticks
   in it would hit shell substitution. The verdict header those bodies open
   with is a detection contract — see *The canonical review report*.
@@ -235,7 +242,7 @@ printenv JSW_RUN_LIMIT_MIN JSW_RUN_DEADLINE; date -u +%Y-%m-%dT%H:%M:%SZ
 `JSW_RUN_DEADLINE` (UTC) is a lower bound on when the app stops the run: plan
 against it, never treat it as exact (both unset: a run outside the app, no
 arithmetic). Run long checks in the background. Before one, write what you
-have so far into the report (`/tmp/<KEY>-report.md`, with the Write tool), so a
+have so far into the report (`<RUN_DIR>/<RUN-KEY>-review-<prNumber>.md`, with the Write tool), so a
 stopped run leaves its findings. The time left can't cover a check plus
 recording the verdict → don't start it: say in the report which check didn't
 run and why (dimension 5), and record the verdict (step 4) on what you could
@@ -354,10 +361,10 @@ one-liner. Jira gets no per-PR comment: step 6's run-level report on
 - **If APPROVE (all dimensions pass):** fill the canonical template with the
   per-PR approve outcome **for this kind of PR** — **S-APPROVED** for the
   issue's own PR, **R-MEMBER-APPROVED** for a member repo's PR. Set `### Verdict recorded` → GitHub: review comment on PR #<n> (approved); Jira: — (step 6),
-  status not moved. Write the report (the full canonical report, scoped to this PR) to `/tmp/<KEY>-report.md` with the Write tool, then post it:
+  status not moved. Write the report (the full canonical report, scoped to this PR) to `<RUN_DIR>/<RUN-KEY>-review-<prNumber>.md` with the Write tool, then post it:
 
   ```bash
-  bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" pr review <prNumber> -R <slug> --comment --body-file /tmp/<KEY>-report.md
+  bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" pr review <prNumber> -R <slug> --comment --body-file "<RUN_DIR>/<RUN-KEY>-review-<prNumber>.md"
   ```
 
   Don't move the Jira status here: the PR is only approved, not merged, and
@@ -367,11 +374,11 @@ one-liner. Jira gets no per-PR comment: step 6's run-level report on
   canonical template with the per-PR reject outcome **for this kind of PR** —
   **S-CHANGES-REQUESTED** for the issue's own PR, **R-MEMBER-CHANGES-REQUESTED**
   for a member repo's PR; the `file:line` findings for each failed dimension go in the
-  report's `### What I reviewed` section (never dropped). Write it to `/tmp/<KEY>-report.md` with the Write tool, post it, then
+  report's `### What I reviewed` section (never dropped). Write it to `<RUN_DIR>/<RUN-KEY>-review-<prNumber>.md` with the Write tool, post it, then
   transition the issue back to `<STATUS_IN_PROGRESS>`:
 
   ```bash
-  bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" pr review <prNumber> -R <slug> --comment --body-file /tmp/<KEY>-report.md
+  bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" pr review <prNumber> -R <slug> --comment --body-file "<RUN_DIR>/<RUN-KEY>-review-<prNumber>.md"
   bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role reviewer issue transition <RUN-KEY> --to "<STATUS_IN_PROGRESS>"
   ```
 
@@ -423,7 +430,7 @@ rest. Report **R-MEMBERS-MERGED** with `next`'s lines, and exit.
 ## 6. Report back
 
 Post the review summary to the user in chat **and** as a single Jira comment
-on `<RUN-KEY>` via the §11 `--body-file` convention (`jira.sh --role reviewer issue comment add <RUN-KEY> --body-file <file>`). This is the
+on `<RUN-KEY>` via the §11 `--body-file` convention (`jira.sh --role reviewer issue comment add <RUN-KEY> --body-file "<RUN_DIR>/<RUN-KEY>-reviewer-report.md"`). This is the
 **run-level** render of *The canonical review report* (defined above): the
 *whole run's* PR set in its `### Pull Request Summary`, and its
 `### Review Status` saying the run's overall verdict (changes requested if any

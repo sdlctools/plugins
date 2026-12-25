@@ -66,12 +66,13 @@ itself; never set `CLAUDE_CODE_SESSION_ID`, `JSW_TOKEN` or a token file by hand.
    Lead view makes it from its conversation), show the brief you would have written,
    and stop.
 
-2. **Write the brief to a file**, `/tmp/jsw-handover.md`, with the Write tool (no shell
-   heredoc: Claude Code asks before a shell redirection writes a file), count it
-   (`wc -m /tmp/jsw-handover.md`), then store it:
+2. **Write the brief to a file of this conversation's own**, `<BRIEF>` below:
+   `/tmp/jira-sdlc-${CLAUDE_SESSION_ID}/handover.md`. Use the Write tool, which makes the folder
+   (no shell heredoc: Claude Code asks before a shell redirection writes a file). Only once that
+   Write succeeded, count it (`wc -m <BRIEF>`), then store it:
 
    ```bash
-   bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" lead handover --body-file /tmp/jsw-handover.md
+   bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" lead handover --body-file <BRIEF>
    ```
 
    Exit `0` → stored, a new version (`handover.version`). Exit `5` whose reason says the

@@ -24,8 +24,9 @@ Three rules hold throughout:
   checkout's path), and the worktree keeps its folder name.
 
 Run each script by its literal path, as written below, never through a variable: the skill's allowed-tools
-pre-approve no other form. Write every file with the Write tool. Everything here is POSIX only, because `repos.sh`
-has no Windows twin.
+pre-approve no other form. Write every file with the Write tool, in `<RUN_DIR>` (this conversation's own folder: the
+assigner's step 6 says which), and post it only once its Write succeeded. Everything here is POSIX only, because
+`repos.sh` has no Windows twin.
 
 **The run ends on a marker**, its last line, which the web app's Convert to issue reads:
 
@@ -89,7 +90,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_assignee_email.sh"
 ```
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role assigner issue create --project "<PROJECT-KEY>" --type "Task" --summary "<summary>" --desc-file /tmp/playground-<name>-desc.txt --assignee "<ASSIGNEE_EMAIL>"
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" --role assigner issue create --project "<PROJECT-KEY>" --type "Task" --summary "<summary>" --desc-file "<RUN_DIR>/playground-<name>-desc.txt" --assignee "<ASSIGNEE_EMAIL>"
 ```
 
 (`--type "Bug"` for a bug, and `--parent "<EPIC-KEY>"` under an epic.) It prints `<KEY>` on stdout. From here on,
@@ -122,13 +123,13 @@ deleting a remote branch is the human's call.
 
 ## C6. The PRs
 
-Write `/tmp/<KEY>-pr-body.md`: what the change does, the issue's link
+Write `<RUN_DIR>/<KEY>-pr-body.md`: what the change does, the issue's link
 (`https://<JIRA_ACCOUNT_URL>/browse/<KEY>`, built from the `jira_account_url` row and from nothing else), that it was
 converted from the playground `<name>` with no executor run, and the merge order with its reason: members first, the
 workspace's PR last, after the lander has put the members' pointers on it.
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" open-prs --title "<KEY>: <summary>" --body-file /tmp/<KEY>-pr-body.md --base "<BASE>"
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" open-prs --title "<KEY>: <summary>" --body-file "<RUN_DIR>/<KEY>-pr-body.md" --base "<BASE>"
 ```
 
 It prints one row per PR, `created` or `exists`, with its URL. A root with no commits of its own gets no PR here: the

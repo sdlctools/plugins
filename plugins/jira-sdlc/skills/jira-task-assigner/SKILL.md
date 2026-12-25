@@ -356,7 +356,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/get_assignee_email.sh" 
 ```
 
 1. Create the `Task`/`Bug` → `<PARENT-KEY>`, passing `--assignee "<ASSIGNEE_EMAIL>"` and
-   `--desc-file <file>` holding the step 3 findings and the step 4 acceptance
+   `--desc-file "<RUN_DIR>/<slug>-desc.txt"` (`<RUN_DIR>`: the client mechanics below) holding the step 3 findings and the step 4 acceptance
    criteria.
 
 2. Create the branch: `git branch <PREFIX><PARENT-KEY>-<slug> <BRANCH_FROM>`,
@@ -420,7 +420,7 @@ comment posted before reporting back.
 literal path, `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" <cmd>`,
 never through a variable: Claude Code pre-approves no command whose script is a
 variable, nor one with a heredoc or a redirection into a file, so write
-`--desc-file` files with the Write tool):
+`--desc-file` files with the Write tool, in `<RUN_DIR>`, below):
 
 - **Auth**: no login step — every call carries `--role assigner` and
   authenticates per-request on the assigner credential (`../_shared/jira-api-reference.md`
@@ -439,6 +439,13 @@ variable, nor one with a heredoc or a redirection into a file, so write
   not a second create (a duplicate key) or `raw` (`../_shared/jira-api-reference.md` §9).
 - Quote `"Subtask"` exactly (no hyphen — this project's real type name,
   confirmed in `../_shared/jira-api-reference.md` §10).
+- **`<RUN_DIR>`** is `/tmp/jira-sdlc-${CLAUDE_SESSION_ID}`, this conversation's own
+  folder. Every file this run writes to post goes there, under the name its step
+  gives; the Write tool makes the folder, and a resumed run finds its own files
+  in it. Never a bare `/tmp/<KEY>-…` name: an older run's file may be there, Write
+  refuses it, and the post would send that older text. So **post a file only once
+  its Write succeeded**. An id that isn't filled in, and what to do when the wrong
+  text was posted: `../_shared/jira-api-reference.md` §11.
 - **Text bodies** (`--body-file` on a comment, `--desc-file` on a create):
   there is no inline form — the body always comes from a file, which also
   keeps backticks in it away from the shell. Plain text is stored as ADF, one
@@ -492,8 +499,8 @@ same holds for each member: each one's production branch is the base its PR
 targets, and its own release workflow tags the merge commit the workspace pins.
 
 Post this same report to the user in chat **and** as a single Jira comment on
-the top-level issue, written to a temp file and posted with
-`jira.sh --role assigner issue comment add <PARENT-KEY> --body-file <file>`
+the top-level issue, written to `<RUN_DIR>/<PARENT-KEY>-assignment-report.md` and posted with
+`jira.sh --role assigner issue comment add <PARENT-KEY> --body-file <that file>`
 (§11 — no inline body exists).
 
 ## 8. Don't start implementation work, but do leave worktrees ready

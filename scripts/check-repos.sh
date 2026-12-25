@@ -924,6 +924,15 @@ git -C "$S5" switch -qc "feature/XX-9-solo"; echo x > "$S5/x.txt"; git -C "$S5" 
 is "single: provision has nothing to do" "$(rp "$S5" provision)" "$(printf 'provisioned=\npinned=\nexit=0')"
 is "single: push pushes the branch" "$(rp "$S5" push)" "$(printf 'pushed=.\nexit=0')"
 clearfgh; rm -rf "$FGH/body" "$FGH/created"; echo 3 > "$FGH/next"; printf 'XX-9.\n' > "$LAB/b9.md"
+# An older run's PR body, under the name every run shared (backlog item 435): refused by gh.sh, so no PR is opened with it.
+mkdir -p "$LAB/tmp9" "$LAB/cc9/projects/p"; printf '{"timestamp":"2026-12-25T08:00:00.000Z"}\n' > "$LAB/cc9/projects/p/conv-9.jsonl"
+printf 'THE OLD BODY\n' > "$LAB/tmp9/XX-9-pr-body.md"; touch -t 202612201200 "$LAB/tmp9/XX-9-pr-body.md"
+got=$( export TMPDIR="$LAB/tmp9" CLAUDE_CONFIG_DIR="$LAB/cc9" CLAUDE_CODE_SESSION_ID=conv-9
+       rp "$S5" open-prs --title "XX-9: x" --body-file "$LAB/tmp9/XX-9-pr-body.md" --base development )
+case "$got" in
+  *"error=acme/solo: gh pr create failed: jst-gh: <LAB>/tmp9/XX-9-pr-body.md is an older run's: written 2026-12-"*"exit=1") got=refused ;; esac
+[ -e "$FGH/created" ] && got="$got, but a PR was created"
+is "single: open-prs refuses an older run's body file: no PR opened" "$got" refused
 is "single: open-prs opens the root's PR into --base" "$(rp "$S5" open-prs --title "XX-9: x" --body-file "$LAB/b9.md" --base development)" \
   "$(printf 'repo\tslug\tpr\taction\turl\n.\tacme/solo\t3\tcreated\thttps://github.com/acme/solo/pull/3\nexit=0')"
 grep -q 'jst:pr-set' "$FGH/body/acme_solo#3" && no "single: a PR-set section was added" || ok "  …no PR-set section on a single repo"

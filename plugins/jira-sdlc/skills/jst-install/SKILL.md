@@ -313,8 +313,8 @@ and no fallback (`../_shared/project-config.md` → *The branches*). Read the ga
   only its type, branches and release. It commits `stack.d/STACK.md` and
   `stack.d/stack.conf` on the local branch `stack/survey` and never pushes: deliver it
   from the main checkout,
-  `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/survey --title "stack survey: stack.d/STACK.md and stack.d/stack.conf" --body-file <a file saying what it is>`
-  (members first, one PR each), or let the web app's Stack tab run and deliver it.
+  `bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/survey --title "stack survey: stack.d/STACK.md and stack.d/stack.conf" --body-file /tmp/jira-sdlc-${CLAUDE_SESSION_ID}/survey-pr.md`
+  (that file written first with the Write tool, saying what it is; members first, one PR each), or let the web app's Stack tab run and deliver it.
   The row reads INFO once that PR is merged into the base and pulled here.
 
 A project set up before JSW-148 or JSW-151 may still carry `DEFAULT_BASE_BRANCH`,
@@ -374,8 +374,8 @@ which members release with the workspace, the credential), records them in `stac
 workflows unchanged (into each member that releases with the workspace too) and commits on the local branch
 `stack/release`. No `stack.d/STACK.md` yet → it stops (`RELEASE NOT WRITTEN: no stack.d/STACK.md on <base>`): come
 back to it after 2d's survey is delivered. It never pushes: deliver its branch as 4e's,
-`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/release --title "stack release: the release workflows" --body-file <a file saying what it is>`
-(members first), or the web app's Stack tab runs it (Release) and delivers it. Its report lists the settings the user
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/release --title "stack release: the release workflows" --body-file /tmp/jira-sdlc-${CLAUDE_SESSION_ID}/release-pr.md`
+(that file written first with the Write tool, saying what it is; members first), or the web app's Stack tab runs it (Release) and delivers it. Its report lists the settings the user
 changes by hand (Actions may open PRs; the `RELEASE_MEMBERS_TOKEN` secret when chosen: Contents and Pull requests write and Actions read, on the members and this repo; other branch names than
 `development` and `main` in the copies). A repo's own release steps are its own workflows `on: workflow_run` of
 Release (https://sdlctools.github.io/plugins/docs/step-by-step-installation/create-a-release-cycle).
@@ -641,8 +641,8 @@ too. 2d's `/stack:survey` already recorded the project in `stack.d/STACK.md` and
 of; a short document for a project with nothing to run, where this step ends);
 `/stack:build` builds `./stack` from it, tries it, and commits it on `stack/build`. The stack plugin never pushes: jira-sdlc
 delivers each branch with its own credentials, from the main checkout,
-`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/build --title "stack build: ./stack" --body-file <a file saying what it is>`
-(members first, one PR each), or the web app's Stack tab runs it and delivers
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" deliver --branch stack/build --title "stack build: ./stack" --body-file /tmp/jira-sdlc-${CLAUDE_SESSION_ID}/build-pr.md`
+(that file written first with the Write tool, saying what it is; members first, one PR each), or the web app's Stack tab runs it and delivers
 for them. From then on each worktree gets its own instance in
 `jira-task-executor`'s step 1, fail-soft. A project that needs only a toolchain per
 worktree gets just `stack.d/README.md`. With member repos it matters more: a

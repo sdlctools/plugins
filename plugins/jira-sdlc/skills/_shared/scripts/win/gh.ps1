@@ -13,7 +13,8 @@
 #   credentials can't be resolved) · 5 — `pr merge` without JSW_LANDING
 #   (JSW-44: merges go through the web app's landing queue, which sets it for
 #   its own merge only; the threat model is mistakes, not a hostile caller, so
-#   gh.sh says why in full) · else gh's own.
+#   gh.sh says why in full), or a `pr` command whose --body-file is an older
+#   run's (_jst_body.ps1) · else gh's own.
 #
 # Two ways in:
 #   run it      — the skills, and anything that wants a child process
@@ -27,6 +28,7 @@
 . (Join-Path $PSScriptRoot '_jst_root.ps1')
 
 . (Join-Path $PSScriptRoot '_jst_config.ps1')
+. (Join-Path $PSScriptRoot '_jst_body.ps1')
 
 # Get-JstGhToken — GITHUB_PAT_TOKEN from the group's one source (parsed, never
 # sourced; _jst_config.ps1 has already taken off a pair of quotes); '' when
@@ -93,6 +95,18 @@ if ($MyInvocation.InvocationName -eq '.') { return }   # dot-sourced: functions 
 if (Test-JstGhMergeRefused @(foreach ($a in $args) { "$a" })) {
     [Console]::Error.WriteLine('jst-gh: gh pr merge refused: merges go through the app (jsw merge), whose landing queue runs it with JSW_LANDING set')
     exit 5
+}
+
+# A `pr` command's body file: never an older run's text (_jst_body.ps1). Run mode only: Invoke-JstGh posts nothing.
+if ($args.Count -gt 0 -and "$($args[0])" -ceq 'pr') {
+    for ($i = 1; $i -lt $args.Count; $i++) {
+        $f = ''
+        if ("$($args[$i])" -cin @('--body-file', '-F')) { if ($i + 1 -lt $args.Count) { $f = "$($args[$i + 1])" } }
+        elseif ("$($args[$i])".StartsWith('--body-file=')) { $f = "$($args[$i])".Substring(12) }
+        if (-not $f) { continue }
+        $old = Get-JstOldBody $f
+        if ($old) { [Console]::Error.WriteLine("jst-gh: $old"); exit 5 }
+    }
 }
 
 if (-not (Get-Command gh -CommandType Application -ErrorAction SilentlyContinue)) {

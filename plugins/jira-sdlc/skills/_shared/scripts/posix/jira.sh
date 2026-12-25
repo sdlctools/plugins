@@ -28,6 +28,8 @@
 # PowerShell twin: ../win/jira.ps1 (contract pair — same args/output/exit codes;
 # edit one, edit the other). Live smoke tests: jira.test.sh / ../win/jira.test.ps1.
 #
+# comment add refuses (exit 2) a body file an older run left under one of the skills' old names (_jst_body.sh).
+#
 # contract: jira-links (contracts/jira-links.txt): issue link add|remove|list: a story's "depends on" edges (JSW-72), read by jira-sdlc-web core/stories.py (parse_links).
 # contract: jira (contracts/jira.txt): read by jira-sdlc-web core/jira_sync.py (run_jira, jira_get), core/issue_review.py (_jira, _read, _json, save_edits, approve).
 # A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
@@ -35,6 +37,7 @@
 set -u
 . "$(dirname "${BASH_SOURCE[0]}")/_jst_root.sh"   # jst_root: the project root, even from inside a member submodule
 . "$(dirname "${BASH_SOURCE[0]}")/_jst_config.sh" # jst_cfg / jst_cred: the one config + credentials reader
+. "$(dirname "${BASH_SOURCE[0]}")/_jst_body.sh"   # jst_old_body: a body file an older run left
 
 EX_OK=0; EX_ERR=1; EX_USAGE=2; EX_AUTH=3; EX_NOTFOUND=4
 EX_VALIDATION=5; EX_FORBIDDEN=6; EX_UNEXPECTED=7; EX_NOTRANSITION=8; EX_INCOMPLETE=9
@@ -64,6 +67,7 @@ usage: jira.sh --role assigner|executor|reviewer <command>
   issue assign     <KEY> (--to email|@me | --remove)
   issue comment add  <KEY> (--body-file FILE | --adf-file FILE)
   issue comment list <KEY>                       raw JSON on stdout; every page, checked against total
+  issue comment delete <KEY> <ID>                a comment this role's own account wrote; another's is refused
   issue search    --jql JQL [--fields a,b,c] [--reconcile id,id]
                   every page to isLast: {"issues":[…],"isLast":true} on stdout, exit 9 unless complete
   issue attach    <KEY> <FILE>                       upload a file attachment
@@ -243,6 +247,30 @@ op_comment_list() {
   done
   [ "$got" -ge "$total" ] || { printf 'jira: incomplete: %s of %s comments on %s came back\n' "$got" "$total" "$1" >&2; return "$EX_INCOMPLETE"; }
   jq -c '.startAt = 0 | .maxResults = (.comments | length)' <<<"$all"
+}
+
+# comment delete — a comment this role's own account wrote (the wrong text posted), and nothing else: Jira lets an
+# admin's token delete anybody's, so the author is read first. Jira answers a missing permission with a 400, a 403 or
+# a 404, each worded for something else: said plainly here, exit 6.
+op_comment_delete() {   # KEY ID
+  local me out rc
+  _request GET "/myself" || return
+  me=$(jq -r '.accountId // empty' "$RESP_FILE")
+  _request GET "/issue/$1/comment/$2" || return
+  if [ -z "$me" ] || [ "$(jq -r '.author.accountId // empty' "$RESP_FILE")" != "$me" ]; then
+    printf 'jira: comment %s on %s is %s'"'"'s, not the %s account'"'"'s: not deleted (a role deletes only its own comments)\n' \
+      "$2" "$1" "$(jq -r '.author.displayName // "an unknown author"' "$RESP_FILE")" "$_ROLE" >&2
+    return "$EX_FORBIDDEN"
+  fi
+  out=$(_request DELETE "/issue/$1/comment/$2" 2>&1); rc=$?
+  case "$rc" in
+    "$EX_OK") return 0 ;;
+    "$EX_VALIDATION"|"$EX_FORBIDDEN"|"$EX_NOTFOUND")
+      printf 'jira: Jira didn'"'"'t let the %s account delete its own comment %s on %s: the project must give it the "Delete own comments" permission. Until then a person deletes it by hand. (%s)\n' \
+        "$_ROLE" "$2" "$1" "${out#jira: }" >&2
+      return "$EX_FORBIDDEN" ;;
+    *) printf '%s\n' "$out" >&2; return "$rc" ;;
+  esac
 }
 
 # issue search — /search/jql, every page to isLast (stories-spec.md §12): the issues joined into
@@ -509,6 +537,10 @@ case "$group" in
         sub="${1-}"; shift || true
         case "$sub" in
           list) [ $# -eq 1 ] || usage; _ready; op_comment_list "$1" ;;
+          delete)
+            [ $# -eq 2 ] || usage
+            case "$2" in ''|*[!0-9]*) die "$EX_USAGE" "comment delete takes a comment's id, a number (got '$2'): comment list shows them." ;; esac
+            _ready; op_comment_delete "$1" "$2" ;;
           add)
             [ $# -ge 1 ] || usage; key="$1"; shift; body_file=""; adf_file=""
             while [ $# -gt 0 ]; do
@@ -520,6 +552,8 @@ case "$group" in
             done
             { [ -n "$body_file" ] || [ -n "$adf_file" ]; } || usage
             [ -n "$body_file" ] && [ -n "$adf_file" ] && die "$EX_USAGE" "give --body-file OR --adf-file, not both."
+            [ -e "$body_file$adf_file" ] || die "$EX_ERR" "file not found: $body_file$adf_file"
+            jst_old_body "$body_file$adf_file" && die "$EX_USAGE" "$JST_OLD_BODY."
             _ready
             if [ -n "$body_file" ]; then doc=$(_text_to_adf_doc "$body_file"); else doc=$(cat "$adf_file"); fi
             op_comment_add "$key" "$(jq -n --argjson d "$doc" '{body:$d}')" ;;

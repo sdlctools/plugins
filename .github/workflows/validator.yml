@@ -171,6 +171,8 @@ jobs:
           pattern: machine-log-*
           merge-multiple: true
           path: ${{ runner.temp }}/machine-logs
+      - name: check-own-files.sh (a run posts only what it wrote; the win/ ports too, the runner has pwsh)
+        run: bash scripts/check-own-files.sh --ports
       - name: check-contracts.sh (with check-repos.sh and check-credentials.sh; check-machine.sh's parts' logs)
         run: |
           mkdir -p "$RUNNER_TEMP/machine-logs"
@@ -180,11 +182,11 @@ jobs:
     # Whether this change can move each sweep's answer: one output per sweep job.
     #   repos (JSW-108): repos.sh, the strategies and machine/ scripts it sources,
     #     the helpers it and check-repos.sh run (gh, jira, _jst_root, _jst_config,
-    #     ensure_local_env), check-repos.sh with scripts/lib/, and this file. POSIX
+    #     _jst_body, ensure_local_env), check-repos.sh with scripts/lib/, and this file. POSIX
     #     only: repos.sh has no win/ port since JSW-93, and the sweep runs none.
     #   machine (JSW-109): what check-machine.sh --sweep sources and runs: repos.sh
     #     and user.sh (JSW-91: the user's commands' sweeps) with machine/ (its scripts, the jq files and rules/) and strategies/, the
-    #     helpers they run (gh, jira, _jst_root, _jst_config, ensure_local_env),
+    #     helpers they run (gh, jira, _jst_root, _jst_config, _jst_body, ensure_local_env),
     #     check-machine.sh with scripts/lib/ (the fakes, contracts.sh),
     #     gen-machine-tables.sh and scripts/fixtures/machine/ (its default run's,
     #     kept: an extra path only costs time), and this file. POSIX only: the
@@ -210,7 +212,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           sc='plugins/jira-sdlc/skills/_shared/scripts'
-          helpers='(repos|gh|jira|_jst_root|_jst_config|ensure_local_env)'
+          helpers='(repos|gh|jira|_jst_root|_jst_config|_jst_body|ensure_local_env)'
           repos="^($sc/posix/($helpers\.sh|strategies/|machine/)|scripts/check-repos\.sh|scripts/lib/|\.github/workflows/validator\.yml)"
           machine="^($sc/posix/($helpers\.sh|user\.sh|strategies/|machine/)|scripts/(check-machine\.sh|gen-machine-tables\.sh|lib/|fixtures/machine/)|\.github/workflows/validator\.yml)"
           # A pull_request checks out the PR merged into its base: HEAD^1 is the base.

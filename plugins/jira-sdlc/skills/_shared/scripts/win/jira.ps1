@@ -61,6 +61,7 @@ usage: jira.sh --role assigner|executor|reviewer <command>
   issue assign     <KEY> (--to email|@me | --remove)
   issue comment add  <KEY> (--body-file FILE | --adf-file FILE)
   issue comment list <KEY>                       raw JSON on stdout; every page, checked against total
+  issue comment delete <KEY> <ID>                a comment this role's own account wrote; another's is refused
   issue search    --jql JQL [--fields a,b,c] [--reconcile id,id]
                   every page to isLast: {"issues":[…],"isLast":true} on stdout, exit 9 unless complete
   issue attach    <KEY> <FILE>                       upload a file attachment
@@ -80,6 +81,7 @@ usage: jira.sh --role assigner|executor|reviewer <command>
 
 . (Join-Path $PSScriptRoot '_jst_root.ps1')   # Get-JstRoot: the project root, even from inside a member submodule
 . (Join-Path $PSScriptRoot '_jst_config.ps1') # Get-JstCfg / Get-JstCred: the one config + credentials reader
+. (Join-Path $PSScriptRoot '_jst_body.ps1')   # Get-JstOldBody: a body file an older run left
 
 # Config and credentials come from _jst_config.ps1, the one reader (as jira.sh).
 function Get-Cfg { param([string]$Name) Get-JstCfg $Name }
@@ -364,6 +366,31 @@ function Op-CommentList {
     [Console]::Out.WriteLine(($first | ConvertTo-Json -Compress -Depth 100)); return $EX_OK
 }
 
+# comment delete — a comment this role's own account wrote, and nothing else (as jira.sh): the author is read first; a
+# missing permission (Jira's 400, 403 or 404) is said plainly, exit 6.
+function Op-CommentDelete {
+    param([string]$Key, [string]$Id)
+    $rc = Invoke-Request GET '/myself'; if ($rc -ne 0) { return $rc }
+    $me = ''; try { $me = [string]($script:RESP | ConvertFrom-Json).accountId } catch { }
+    $rc = Invoke-Request GET "/issue/$Key/comment/$Id"; if ($rc -ne 0) { return $rc }
+    $by = ''; $name = 'an unknown author'
+    try { $a = ($script:RESP | ConvertFrom-Json).author; $by = [string]$a.accountId; if ($a.displayName) { $name = [string]$a.displayName } } catch { }
+    if (-not $me -or $by -cne $me) {
+        [Console]::Error.WriteLine("jira: comment $Id on $Key is ${name}'s, not the $($script:ROLE) account's: not deleted (a role deletes only its own comments)")
+        return $EX_FORBIDDEN
+    }
+    $stderr = [Console]::Error; $said = New-Object System.IO.StringWriter
+    [Console]::SetError($said)
+    try { $rc = Invoke-Request DELETE "/issue/$Key/comment/$Id" } finally { [Console]::SetError($stderr) }
+    if ($rc -eq 0) { return $EX_OK }
+    $out = $said.ToString().TrimEnd()
+    if ($rc -in @($EX_VALIDATION, $EX_FORBIDDEN, $EX_NOTFOUND)) {
+        [Console]::Error.WriteLine("jira: Jira didn't let the $($script:ROLE) account delete its own comment $Id on ${Key}: the project must give it the `"Delete own comments`" permission. Until then a person deletes it by hand. ($($out -replace '^jira: ', ''))")
+        return $EX_FORBIDDEN
+    }
+    [Console]::Error.WriteLine($out); return $rc
+}
+
 # issue search — /search/jql, every page to isLast (as jira.sh): {"issues":[…],"isLast":true}; a page
 # without isLast, or one saying more follow with no nextPageToken, is incomplete (exit 9).
 function Search-Issues {
@@ -631,6 +658,11 @@ switch ($group) {
                 $rest3 = @(if ($rest2.Count -gt 1) { $rest2[1..($rest2.Count - 1)] } else { @() })
                 switch ($sub) {
                     'list' { if ($rest3.Count -ne 1) { Usage }; Invoke-Ready; exit (Op-CommentList $rest3[0]) }
+                    'delete' {
+                        if ($rest3.Count -ne 2) { Usage }
+                        if ($rest3[1] -cnotmatch '^[0-9]+$') { Die $EX_USAGE "comment delete takes a comment's id, a number (got '$($rest3[1])'): comment list shows them." }
+                        Invoke-Ready; exit (Op-CommentDelete $rest3[0] $rest3[1])
+                    }
                     'add'  {
                         if ($rest3.Count -lt 1) { Usage }
                         $key = $rest3[0]; $bodyFile = ''; $adfFile = ''; $k = 1
@@ -643,6 +675,8 @@ switch ($group) {
                         }
                         if (-not ($bodyFile -or $adfFile)) { Usage }
                         if ($bodyFile -and $adfFile) { Die $EX_USAGE 'give --body-file OR --adf-file, not both.' }
+                        if (-not (Test-Path -LiteralPath "$bodyFile$adfFile")) { Die $EX_ERR "file not found: $bodyFile$adfFile" }
+                        $old = Get-JstOldBody "$bodyFile$adfFile"; if ($old) { Die $EX_USAGE "$old." }
                         Invoke-Ready
                         if ($bodyFile) { $doc = ConvertTo-AdfDoc $bodyFile } else { $doc = (Get-Content -LiteralPath $adfFile -Raw) }
                         exit (Op-CommentAdd $key ('{"body":' + $doc + '}'))
