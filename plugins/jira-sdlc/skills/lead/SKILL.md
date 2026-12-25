@@ -303,7 +303,9 @@ do these in that turn:
 
 1. **Read them**: `jsw lead thread list`, its `changed` whole (never cut by a filter that leaves it
    out): each has a `number`, the `id` of its thread, what they did (`change`) and its words now.
+
 2. **Act on them**: go by what each says, and say so to the user in a line.
+
 3. **Confirm them**, by the numbers you read and no others:
 
    ```bash
