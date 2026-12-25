@@ -339,7 +339,8 @@ playground_reads() {
   grep -qF "_CHAT_TURN_JQ='{id, status," "$f" && echo 'reads .id .status'
   grep -qF '_call GET "/api/v1/playgrounds/$id/chat/"' "$f" && echo 'GET /api/v1/playgrounds/<id>/chat/'
   grep -qF '{playground, session_id, resume, live, refusal, count, turns: [.turns[] | $_CHAT_TURN_JQ]}' "$f" \
-    && grep -qF 'message, reply,' "$f" && echo 'reads .turns[].id .turns[].status .turns[].message .turns[].reply .refusal .live .resume'
+    && grep -qF 'message, reply, error, unfinished_subagents,' "$f" \
+    && echo 'reads .turns[].id .turns[].status .turns[].message .turns[].reply .turns[].unfinished_subagents .refusal .live .resume'
   grep -qF '[(.playgrounds // [])[] | select($p == "" or .project.slug == $p)' "$f" && echo 'GET /api/v1/active/'
   grep -qF '| {id, name, branch, project: .project.slug,' "$f" && echo 'reads .playgrounds[].id .playgrounds[].name .playgrounds[].project.slug'
 }
@@ -373,6 +374,13 @@ backlog_reads() {
     && printf '%s\n' 'POST /api/v1/projects/<slug>/backlog/items/<id>/done/' 'sends .issue' 'reads .status .issue_keys .issues'
 }
 contract_run jsw-api backlog backlog_reads
+# run show: the run's detail, printed whole (jsw names the subagents in its help).
+run_show_reads() {
+  local f="$P/jsw.sh"
+  grep -qF 'show) [ $# -eq 1 ] || usage; _int RUN "$1"; _call GET "/api/v1/runs/$1/"; _out; return ;;' "$f" && echo 'GET /api/v1/runs/<id>/'
+  grep -qF 'subagents it went on without (unfinished_subagents)' "$f" && echo 'reads .id .status .outcome .report .unfinished_subagents'
+}
+contract_run jsw-api run-show run_show_reads
 # JSW-128: run relink, its run's project from the run's detail, then the relink route, printed as the app answers it.
 relink_reads() {
   local f="$P/jsw.sh"
