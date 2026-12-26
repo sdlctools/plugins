@@ -576,7 +576,7 @@ context.
     `QA plan: <path from the worktree root>` (7d; a caller queues the QA run
     from it), `QA: none, because <reason>` (nothing a browser would show) or
     `QA: owed, because <reason>`. `QA: owed` is for a run that stopped
-    before its plan covers its work (out of time, 7c's failing tests) on work
+    before its plan covers its work (its context limit, 7c's failing tests) on work
     a browser would show: no plan written yet, or a revision that changed the
     UI and stopped before updating an earlier round's plan (a `QA plan:` line
     would queue QA on the stale plan, whose pass would clear unfinished work).

@@ -144,8 +144,7 @@ the previous `report.md`, compute the set, and say it in the report's header lin
 **A run can be cut off** (a restart, the usage limit; never for its time): write each step's
 result into `report.md` as it ends, so what was seen is kept. **The app says the
 conversation reached its context limit** (a run it started, in the words it announced) →
-start no other step: the rest are `<n>. couldn't perform — not run: context limit — evidence:
-none` (so a rerun runs them), the result is `QA INCOMPLETE`, and §6 records it, never a pass
+start no other step: the rest are `<n>. couldn't perform — not run: context limit — evidence: none` (so a rerun runs them), the result is `QA INCOMPLETE`, and §6 records it, never a pass
 on the steps that ran.
 
 ## 4. The instance

@@ -10,7 +10,7 @@
 # shape: ^QA: owed, because [^[:space:]].*$
 # what: the executor's run report (JSW-51) holds a line of its own, exactly `QA plan: <path from the worktree root>`
 # (the plan it wrote and committed, `docs/qa/<KEY>.md` in the repo whose UI it checks) or `QA: none, because
-# <reason>`, or, when the run stopped before writing its plan (out of time, failing tests: JSW-114) on work a browser
+# <reason>`, or, when the run stopped before writing its plan (its context limit, failing tests: JSW-114) on work a browser
 # would show, `QA: owed, because <reason>`: QA is still owed, read as no plan (Run.qa no_plan, its reason
 # `QA owed: <reason>`), so it never clears "QA required" as a `QA: none` does. An executor run (new or a
 # revision, never resolve mode) that ends done with a plan queues a qa run in its worktree when the project's QA

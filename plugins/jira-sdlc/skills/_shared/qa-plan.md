@@ -98,8 +98,8 @@ of these, on a line of its own:
 
 - `QA plan: <path from the worktree root>` (e.g. `QA plan: web/docs/qa/PROJ-123.md`)
 - `QA: none, because <reason>`
-- `QA: owed, because <reason>`: the run stopped before writing its plan (out of time, or
-  on failing tests) on work a browser would show. QA is still owed: it never clears
+- `QA: owed, because <reason>`: the run stopped before writing its plan (at its context
+  limit, or on failing tests) on work a browser would show. QA is still owed: it never clears
   "QA required" as a `QA: none` does
 
 ## 4. The QA run's note (contract)
