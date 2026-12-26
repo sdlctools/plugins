@@ -141,6 +141,7 @@ usage: jsw.sh [--url URL] <command>
   teams                                 this station's teams: each role's profile (name, model,
                                         effort), the default team, the built-in default
   backlog list|add|show|edit|triage|merge|reject|reopen|done …   --project SLUG (or JSW_PROJECT); see below
+  backlog tags [add|rename|merge|remove …]
   backlog request list|show|make|edit|discard|plan|team …
   backlog idea list|add|show|edit|status|promote …
   backlog idea question add|answer|withdraw|list …
@@ -301,19 +302,26 @@ machine (jobs version 2: a state machine decides the steps, app runs do its agen
                                         cancel it, its agents stopped; a stuck job tries its step again
 
 backlog:
-  list [--status S] [--urgency U] [--impact I] [--source S] [--q TEXT]
+  list [--status S] [--urgency U] [--impact I] [--source S] [--tag T]… [--q TEXT]
+                                        several --tag: the items that have all of them
   add --title T [--what W | --what-file F] [--why W | --why-file F] [--urgency now|soon|later]
-      [--impact high|medium|low] [--source S] [--ref R]… [--run N]
+      [--impact high|medium|low] [--source S] [--ref R]… [--tag T]… [--run N]
                                         the backlog scope (JSW-100): the lead's, a manager's whose start
                                         code ticked it, a job's manager run's; never a station's, nor
                                         an executor's or a reviewer's run; the item records who added
                                         it (added_by), from the token
   show ID · triage ID
   edit ID [--title T] [--what W | --what-file F] [--why W | --why-file F] [--urgency U] [--impact I]
-          [--ref R]… [--no-refs]
+          [--ref R]… [--no-refs] [--tag T]… [--no-tag T]…
                                         a new or triaged item's fields (staff and the lead): --ref ADDS
                                         to its refs; --no-refs clears them first, so --no-refs --ref X
-                                        leaves exactly X
+                                        leaves exactly X; --tag puts a tag on it, --no-tag takes one off
+                                        (these two alone: the backlog scope, an item in any state)
+  tags                                  the project's tags, how many open items each has: an item takes
+                                        its tags from this list, and an unknown one is refused
+  tags add NAME… · tags rename NAME NEW · tags merge NAME --into NAME · tags remove NAME
+                                        change the list (plan scope); a rename, a merge and a removal
+                                        change every item that has the tag
   merge ID --into ID · reject ID --reason R · reopen ID
                                         a duplicate merged into another; rejected, its text, refs and
                                         history kept; reopen undoes a merge or a reject (plan scope)
@@ -1115,13 +1123,13 @@ cmd_backlog() {
       local q="" k
       while [ $# -gt 0 ]; do
         case "$1" in
-          --status|--urgency|--impact|--source|--q) k="${1#--}"; q="$q&$k=$(_enc "${2-}")"; [ $# -ge 2 ] || usage; shift 2 ;;
+          --status|--urgency|--impact|--source|--tag|--q) k="${1#--}"; q="$q&$k=$(_enc "${2-}")"; [ $# -ge 2 ] || usage; shift 2 ;;
           *) usage ;;
         esac
       done
       _call GET "$base/items/?${q#&}"; _out ;;
     add)
-      local body='{}' refs='[]'
+      local body='{}' refs='[]' tags='[]'
       while [ $# -gt 0 ]; do
         [ $# -ge 2 ] || usage
         case "$1" in
@@ -1131,6 +1139,7 @@ cmd_backlog() {
             local v; v=$(_read_file "$2") || exit $?
             body=$(jq -c --arg k "${1#--}" --arg v "$v" '. + {($k | sub("-file$"; "")): $v}' <<<"$body") ;;
           --ref) refs=$(jq -c --arg v "$2" '. + [$v]' <<<"$refs") ;;
+          --tag) tags=$(jq -c --arg v "$2" '. + [$v]' <<<"$tags") ;;
           --run) _int --run "$2"; body=$(jq -c --argjson v "$2" '. + {run: $v}' <<<"$body") ;;
           *) usage ;;
         esac
@@ -1138,6 +1147,7 @@ cmd_backlog() {
       done
       [ "$(jq -r '.title // empty' <<<"$body")" ] || die "$EX_USAGE" "backlog add needs --title"
       [ "$refs" = "[]" ] || body=$(jq -c --argjson r "$refs" '. + {refs: $r}' <<<"$body")
+      [ "$tags" = "[]" ] || body=$(jq -c --argjson t "$tags" '. + {tags: $t}' <<<"$body")
       _call POST "$base/items/" "$body"; _out ;;
     show)   [ $# -eq 1 ] || usage; _int ID "$1"; _call GET "$base/items/$1/"; _out ;;
     triage) [ $# -eq 1 ] || usage; _int ID "$1"; _call POST "$base/items/$1/triage/" '{}'; _out ;;
@@ -1145,7 +1155,7 @@ cmd_backlog() {
     edit)
       # JSW-127: --ref adds to the item's refs (add_refs), --no-refs clears them first (refs: []), whatever the order
       # given: --no-refs --ref X leaves exactly [X]. A field given twice is a usage error, as idea edit's.
-      [ $# -ge 1 ] || usage; local id="$1" body='{}' refs='[]' v k; shift; _int ID "$id"
+      [ $# -ge 1 ] || usage; local id="$1" body='{}' refs='[]' on='[]' off='[]' v k; shift; _int ID "$id"
       while [ $# -gt 0 ]; do
         if [ "$1" = --no-refs ]; then body=$(jq -c '. + {refs: []}' <<<"$body"); shift; continue; fi
         [ $# -ge 2 ] || usage
@@ -1155,12 +1165,16 @@ cmd_backlog() {
             v=$(_read_file "$2") || exit $?
             k="${1#--}"; body=$(_put "$body" "${k%-file}" "$v") || exit $? ;;
           --ref) refs=$(jq -c --arg v "$2" '. + [$v]' <<<"$refs") ;;
+          --tag) on=$(jq -c --arg v "$2" '. + [$v]' <<<"$on") ;;
+          --no-tag) off=$(jq -c --arg v "$2" '. + [$v]' <<<"$off") ;;
           *) usage ;;
         esac
         shift 2
       done
       [ "$refs" = '[]' ] || body=$(jq -c --argjson r "$refs" '. + {add_refs: $r}' <<<"$body")
-      [ "$body" != '{}' ] || die "$EX_USAGE" "backlog edit ID needs --title, --what, --why, --urgency, --impact, --ref or --no-refs"
+      [ "$on" = '[]' ] || body=$(jq -c --argjson t "$on" '. + {add_tags: $t}' <<<"$body")
+      [ "$off" = '[]' ] || body=$(jq -c --argjson t "$off" '. + {remove_tags: $t}' <<<"$body")
+      [ "$body" != '{}' ] || die "$EX_USAGE" "backlog edit ID needs --title, --what, --why, --urgency, --impact, --ref, --no-refs, --tag or --no-tag"
       _call PATCH "$base/items/$id/" "$body"; _out ;;
     merge)
       { [ $# -eq 3 ] && [ "$2" = --into ]; } || die "$EX_USAGE" "backlog merge ID --into ID"
@@ -1175,8 +1189,30 @@ cmd_backlog() {
       { [ $# -eq 3 ] && [ "$2" = --issue ] && [ -n "$3" ]; } || die "$EX_USAGE" "backlog done ID --issue KEY"
       _int ID "$1"
       _call POST "$base/items/$1/done/" "$(jq -nc --arg k "$3" '{issue: $k}')"; _out ;;
+    tags)    _backlog_tags "$base/tags" "$@" ;;
     request) _backlog_request "$base" "$@" ;;
     idea)    _backlog_idea "/api/v1/projects/$p/ideas" "$@" ;;
+    *) usage ;;
+  esac
+}
+
+# _backlog_tags BASE [VERB …] — backlog 1020: the project's list of tags; every write is answered with the list.
+_backlog_tags() {
+  local base="$1" verb="${2-}" name; shift; shift || true
+  case "$verb" in
+    "") _call GET "$base/"; _out ;;
+    add)
+      [ $# -ge 1 ] || usage
+      for name in "$@"; do case "$name" in -*) usage ;; esac; done
+      for name in "$@"; do _call POST "$base/" "$(jq -nc --arg n "$name" '{name: $n}')"; done
+      _out ;;
+    rename)
+      [ $# -eq 2 ] || die "$EX_USAGE" "backlog tags rename NAME NEW"
+      _call PATCH "$base/$(_enc "$1")/" "$(jq -nc --arg n "$2" '{name: $n}')"; _out ;;
+    merge)
+      { [ $# -eq 3 ] && [ "$2" = --into ] && [ -n "$3" ]; } || die "$EX_USAGE" "backlog tags merge NAME --into NAME"
+      _call POST "$base/$(_enc "$1")/merge/" "$(jq -nc --arg i "$3" '{into: $i}')"; _out ;;
+    remove) [ $# -eq 1 ] || usage; _call DELETE "$base/$(_enc "$1")/"; _out ;;
     *) usage ;;
   esac
 }

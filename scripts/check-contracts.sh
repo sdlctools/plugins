@@ -387,6 +387,27 @@ backlog_reads() {
     && printf '%s\n' 'POST /api/v1/projects/<slug>/backlog/items/<id>/done/' 'sends .issue' 'reads .status .issue_keys .issues'
 }
 contract_run jsw-api backlog backlog_reads
+# Backlog 1020: an item's tags and the project's list of them (a line only when its literal is there).
+backlog_tags_reads() {
+  local f="$P/jsw.sh" at='/api/v1/projects/<slug>/backlog'
+  grep -qF -- '--status|--urgency|--impact|--source|--tag|--q) k="${1#--}"; q="$q&$k=$(_enc "${2-}")"' "$f" \
+    && printf '%s\n' "GET $at/items/?tag=<tag>" 'reads .items[].tags'
+  grep -qF "'. + {tags: \$t}' <<<\"\$body\"" "$f" && printf '%s\n' "POST $at/items/" 'sends .title .tags' 'reads .id .tags'
+  grep -qF "'. + {add_tags: \$t}'" "$f" && grep -qF "'. + {remove_tags: \$t}'" "$f" \
+    && printf '%s\n' "PATCH $at/items/<id>/" 'sends .add_tags .remove_tags' 'reads .tags'
+  grep -qF '_backlog_tags "$base/tags" "$@"' "$f" || return 0
+  grep -qF '"") _call GET "$base/"; _out ;;' "$f" \
+    && printf '%s\n' "GET $at/tags/" 'reads .tags[].name .tags[].open .tags[].total'
+  grep -qF '_call POST "$base/" "$(jq -nc --arg n "$name" '"'"'{name: $n}'"'"')"' "$f" \
+    && printf '%s\n' "POST $at/tags/" 'sends .name' 'reads .tags[].name'
+  grep -qF '_call PATCH "$base/$(_enc "$1")/" "$(jq -nc --arg n "$2" '"'"'{name: $n}'"'"')"; _out' "$f" \
+    && printf '%s\n' "PATCH $at/tags/<tag>/" 'sends .name' 'reads .tags[].name'
+  grep -qF '_call POST "$base/$(_enc "$1")/merge/" "$(jq -nc --arg i "$3" '"'"'{into: $i}'"'"')"; _out' "$f" \
+    && printf '%s\n' "POST $at/tags/<tag>/merge/" 'sends .into' 'reads .tags[].name'
+  grep -qF '_call DELETE "$base/$(_enc "$1")/"; _out' "$f" \
+    && printf '%s\n' "DELETE $at/tags/<tag>/" 'reads .tags[].name'
+}
+contract_run jsw-api backlog-tags backlog_tags_reads
 # run show: the run's detail, printed whole (jsw names the subagents in its help).
 run_show_reads() {
   local f="$P/jsw.sh"

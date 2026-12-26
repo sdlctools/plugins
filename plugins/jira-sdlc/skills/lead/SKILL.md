@@ -242,8 +242,9 @@ Keep these for the whole conversation; they are why the app can trust what it re
   started: `jsw wait RUN…`; both the same way, while you act on it. Never a
   `jsw events --follow` without `--first` or `--until-type T` as a watch: it follows
   until its timeout, so its task never ends to wake you. The watch is below.
-- **File what a run found outside its issue.** After every executor or reviewer run, read its report's "Found outside this issue" section and file each entry: `backlog add --run N --ref KEY`
+- **File what a run found outside its issue.** After every executor or reviewer run, read its report's "Found outside this issue" section and file each entry: `backlog add --run N --ref KEY --tag T…`
   (one that ended before the user answered your first report: after they did, step 3).
+  Its tags are from the project's list (`backlog tags`): a new one only when none fits.
 - **Threads: write down what you and the user agree or promise, in the same turn.** The app
   keeps them for the lead's seat, the user reads and changes them on the Lead page, and the
   next lead has them: a promise that lives only in this chat, or in a file of yours, is lost.

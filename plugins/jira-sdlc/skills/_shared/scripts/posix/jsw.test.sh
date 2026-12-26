@@ -133,7 +133,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, RUNS[body["id"]])
             if p == "/stub/emit":
                 return self.send(201, event(body["type"], body["subject_type"], body["subject_id"], body.get("payload", {})))
-        LOG.append({"method": m, "path": p, "query": q, "body": body, "auth": auth, "conversation": conv,
+        LOG.append({"method": m, "path": p, "url": self.path, "query": q, "body": body, "auth": auth, "conversation": conv,
                     "secret": self.headers.get("X-Jsw-Entry-Secret") or ""})
         token = auth[7:] if auth.startswith("Bearer ") else ""
         if p.startswith("/api/v1/entries/") and p.endswith("/confirm/"):  # JSW-92: the entry's own job only
@@ -469,7 +469,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"id": 5, **shown, "sent": body})
         return self.send(500, "<h1>stub: no route</h1>", "text/html")
 
-    do_GET = do_POST = do_PATCH = do_PUT = handle_any
+    do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = handle_any
 
 srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
 with open(sys.argv[1], "w") as f:
@@ -833,6 +833,29 @@ run backlog edit 4 --project p; rc "backlog edit with nothing -> 2" 2 $?
 run backlog edit 4 --project p --what a --what-file "$TMP/what"; rc "backlog edit with --what and --what-file -> 2" 2 $?
 run backlog edit 4 --project p --source lead; rc "backlog edit --source (not edit's) -> 2" 2 $?
 run backlog edit x --project p --title T; rc "backlog edit of a non-number -> 2" 2 $?
+# Backlog 1020: tags.
+run backlog add --project p --title T --tag chat --tag "flaky test"
+eq "backlog add --tag" '{"title":"T","tags":["chat","flaky test"]}' "$(last -c .body)"
+run backlog edit 4 --project p --tag chat --no-tag runs --tag docs; rc "backlog edit --tag --no-tag -> 0" 0 $?
+eq "--tag adds, --no-tag takes off" '{"add_tags":["chat","docs"],"remove_tags":["runs"]}' "$(last -c .body)"
+run backlog edit 4 --project p --no-tag; rc "backlog edit --no-tag without a tag -> 2" 2 $?
+run backlog list --project p --tag chat --tag runs --status new; rc "backlog list --tag -> 0" 0 $?
+has "each --tag is sent" "/items/?tag=chat&tag=runs&status=new" "$(last -r .url)"
+run backlog tags --project p; rc "backlog tags -> 0" 0 $?
+eq "backlog tags" "GET /api/v1/projects/p/backlog/tags/" "$(last -r '"\(.method) \(.path)"')"
+run backlog tags add chat "flaky test" --project p; rc "backlog tags add -> 0" 0 $?
+eq "backlog tags add, one call a tag" '"POST /api/v1/projects/p/backlog/tags/ {\"name\":\"flaky test\"}"' "$(last -c '"\(.method) \(.path) \(.body | tojson)"')"
+run backlog tags rename chat "live chat" --project p
+eq "backlog tags rename" '"PATCH /api/v1/projects/p/backlog/tags/chat/ {\"name\":\"live chat\"}"' "$(last -c '"\(.method) \(.path) \(.body | tojson)"')"
+run backlog tags merge pg --into playground --project p
+eq "backlog tags merge" '"POST /api/v1/projects/p/backlog/tags/pg/merge/ {\"into\":\"playground\"}"' "$(last -c '"\(.method) \(.path) \(.body | tojson)"')"
+run backlog tags remove בדיקה --project p; rc "backlog tags remove -> 0" 0 $?
+eq "backlog tags remove, its name encoded" "DELETE /api/v1/projects/p/backlog/tags/%D7%91%D7%93%D7%99%D7%A7%D7%94/" "$(last -r '"\(.method) \(.path)"')"
+run backlog tags add --project p; rc "backlog tags add without a name -> 2" 2 $?
+run backlog tags rename chat --project p; rc "backlog tags rename without the new name -> 2" 2 $?
+run backlog tags merge pg --project p; rc "backlog tags merge without --into -> 2" 2 $?
+run backlog tags drop pg --project p; rc "an unknown tags verb -> 2" 2 $?
+run backlog tags; rc "backlog tags without a project -> 2" 2 $?
 run backlog merge 4 --into 07 --project p; rc "backlog merge -> 0" 0 $?
 eq "backlog merge" '"POST /api/v1/projects/p/backlog/items/4/merge/ {\"into\":7}"' "$(last -c '"\(.method) \(.path) \(.body | tojson)"')"
 run backlog merge 4 --project p; rc "backlog merge without --into -> 2" 2 $?
