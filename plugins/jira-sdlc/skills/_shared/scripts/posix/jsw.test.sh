@@ -790,18 +790,6 @@ eq "a wait from an older cursor sees the answer first" "ask.answered" "$(jq -r .
 run wait 11 --until end --after "$NEXT" --timeout 20; rc "wait --until end -> 0" 0 $?
 wait "$EMIT"
 eq "the run's end wakes it" "end" "$(jq -r .woke "$OUT")"
-# A notice wakes every form, once: the next wait goes on from its cursor.
-FROM=$(jq -r .after "$OUT")
-for t in run.over_time run.context_high setup_run.context_limit; do
-  for u in ask end change; do
-    stub emit "{\"type\": \"$t\", \"subject_type\": \"Run\", \"subject_id\": 11, \"payload\": {\"limit_min\": 120}}"
-    run wait 11 --until "$u" --after "$FROM" --timeout 20
-    eq "$t wakes --until $u" "notice $t" "$(jq -r '.woke + " " + .event.type' "$OUT")"
-    FROM=$(jq -r .after "$OUT")
-  done
-done
-stub emit '{"type": "run.over_time", "subject_type": "Run", "subject_id": 99, "payload": {}}'
-run wait 11 --until end --after "$FROM" --timeout 2; eq "another run's notice doesn't" "timeout" "$(jq -r .woke "$OUT")"
 run wait 404 --timeout 1; rc "wait on no run -> 4" 4 $?
 
 # 7. ask answer ---------------------------------------------------------------
@@ -1419,6 +1407,19 @@ eq "a run about to be queued isn't idle" "timeout" "$(jq -r .woke "$OUT")"
 run wait --mine --after "$(jq -r .after "$OUT")" --timeout 20
 wait "$EMIT"
 eq "the pending run, once queued, is watched" "change:run.started:35" "$(jq -r '"\(.woke):\(.event.type):\(.run.id)"' "$OUT")"
+
+# A notice wakes every form, once: the next wait goes on from its cursor.
+run events --types 'run.*' --limit 200; FROM=$(jq -r .after "$OUT")
+for t in run.over_time run.context_high setup_run.context_limit; do
+  for u in ask end change; do
+    stub emit "{\"type\": \"$t\", \"subject_type\": \"Run\", \"subject_id\": 11, \"payload\": {\"limit_min\": 120}}"
+    run wait 11 --until "$u" --after "$FROM" --timeout 20
+    eq "$t wakes --until $u" "notice $t" "$(jq -r '.woke + " " + .event.type' "$OUT")"
+    FROM=$(jq -r .after "$OUT")
+  done
+done
+stub emit '{"type": "run.over_time", "subject_type": "Run", "subject_id": 99, "payload": {}}'
+run wait 11 --until end --after "$FROM" --timeout 2; eq "another run's notice doesn't" "timeout" "$(jq -r .woke "$OUT")"
 
 # The lead skill's watch (lead/SKILL.md, "The watch"), run as it is written.
 awk '/^\*\*The watch\*\*/{f=1} f&&/^```bash$/{g=1; next} g&&/^```$/{exit} g' "$HERE/../../../lead/SKILL.md" > "$TMP/watch.sh"
