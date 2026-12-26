@@ -1,17 +1,21 @@
 # contract: run-marks
 # kind: marker
 # source: skills/handover/SKILL.md
-# parser: core/setup_runs.py (RUN_MARKS, run_mark, report_rank), core/lead_start.py (late_text: the brief without its mark), core/jobs.py (JOB_FRAME, AGENT_PROMPT: the mark a job's run is asked to end with)
+# parser: core/setup_runs.py (RUN_MARKS, run_mark, report_rank), core/lead_start.py (late_text: the brief without its mark), core/jobs.py (JOB_FRAME, AGENT_PROMPT: the mark a job's run is asked to end with), core/context_limit.py (TOLD: the mark a run at its context limit is asked to end with; report_of)
 # literal: END OF HANDOVER BRIEF
 # shape: ^END OF HANDOVER BRIEF$
 # shape: ^END OF JOB OUTPUT$
+# shape: ^CONTEXT LIMIT REACHED$
 # what: the marks a run whose final message is its output ends with (JSW-128), so the app tells that output from a
 # reply to a background task's notice in a later turn (report_rank: a result with its mark is the report; JSW-116 kept
 # a late reply from replacing an executor's or a reviewer's report, and these give a handover run and a job's runs the
 # same). A late handover run (`/jira-sdlc:handover mode=late`, its final message the lead's brief) ends with the line
 # `END OF HANDOVER BRIEF`, alone, after the brief; the app stores the brief without it. A job's runs (a manager's step
 # and an agent's node, whose prompts the app writes: JOB_FRAME and AGENT_PROMPT, no skill of this plugin's) end with
-# `END OF JOB OUTPUT`, alone; their output is kept as the run's report, mark included. Read bare, as every marker; the
+# `END OF JOB OUTPUT`, alone; their output is kept as the run's report, mark included. A run of
+# any skill that the app told it reached its context limit ends its usual report, and what is left to do, with `CONTEXT
+# LIMIT REACHED`, alone (the app's message asks for it, no skill does); the app keeps the report without it, and the run
+# reads as one that reached its limit. Read bare, as every marker; the
 # words inside a sentence are no mark.
 
 === handover reads=handover
@@ -23,6 +27,11 @@ END OF HANDOVER BRIEF
 === job reads=job
 Node 3 found two callers of the old route: core/views.py:120 and core/landing.py:88.
 END OF JOB OUTPUT
+
+=== context-limit reads=context_limit
+Done: the parser. Left to do: the export's rows.
+
+CONTEXT LIMIT REACHED
 
 === near-miss-in-a-sentence reads=-
 I'll end with END OF JOB OUTPUT once the check finishes.

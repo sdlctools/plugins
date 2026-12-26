@@ -271,7 +271,13 @@ The first time, leave out `--after <after>`; every time after, put the `after` t
 wait printed. On its notice: `woke` `timeout` (nothing happened in 9 minutes) → start it
 again at once with that `after`, and say nothing to the user. Anything else: read
 `woke`, `run` (or `landing`, a landing's wake) and `event`, tell the user, act if it needs you (not before they answered your first report: step 3), then start it again with
-the `after` it printed. A non-zero exit (`woke` `error`: the app restarted, a read
+the `after` it printed. `woke` `notice` is about a run that goes on: `run.over_time` (it works
+longer than its kind's minutes: tell the user how long, what it is doing or waits for, and
+whether it is quiet, and ask what they want; no answer: let it work, never cancel it for its
+time), `run.context_high` (its context nears its limit: a follow-up of it will need a fresh run)
+or `run.context_limit` (it reached it: it is finishing its step and will report). A run whose
+`outcome` is `context_limit` didn't fail: read its report, tell the user what is left, and start
+the next round fresh with that report as its note (`jsw run … --fresh --note F`). A non-zero exit (`woke` `error`: the app restarted, a read
 failed) printed that `after` too: tell the user, and start it again from it once the app
 answers, so nothing that happened meanwhile is missed. `idle`: none of yours is in
 flight or about to be queued; start it with the next run you queue.

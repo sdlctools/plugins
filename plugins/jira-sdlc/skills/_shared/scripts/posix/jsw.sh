@@ -94,9 +94,12 @@ usage: jsw.sh [--url URL] <command>
   version                               this command's and the app's API and events versions
   status [--project SLUG]               the issues in flight (GET active/)
   issue KEY                             an issue's whole picture (GET issues/KEY/work/)
-  run executor|reviewer KEY [--note FILE] [--revise|--fresh] [--profile NAME]
+  run executor|reviewer KEY [--note FILE] [--revise [--anyway]|--fresh] [--profile NAME]
                                         queue a run in the issue's instance; --revise resumes
-                                        the latest run's session with the note
+                                        the latest run's session with the note. A session with
+                                        little room left is refused, with how much, unless
+                                        --anyway; one at its context limit is always: start
+                                        --fresh, with its report (run show) as the note
   run show RUN                          a run, its outcome, report, PRs, cost and asks, and the
                                         subagents it went on without (unfinished_subagents)
   run relink RUN                        read a finished run's record from the world again
@@ -110,7 +113,12 @@ usage: jsw.sh [--url URL] <command>
   runs cost RUN…                        each run's own cost and its share of the usage window
   wait (RUN… | --mine) [--until ask|end|change] [--timeout D] [--after N]
                                         block until one of the runs changes (default), asks or
-                                        ends; D as 90, 90s, 10m, 2h (default 10m). --mine: every
+                                        ends. A notice about a run wakes every form ("woke":
+                                        "notice"): it works longer than its kind's minutes
+                                        (run.over_time; nothing stops it), its context nears its
+                                        limit (run.context_high) or reached it and it is stopping
+                                        (run.context_limit). Each comes once: decide, then wait
+                                        again from its after. D as 90, 90s, 10m, 2h (default 10m). --mine: every
                                         run of this session's own (JSW-111; a lead's: every
                                         lead session's, the seat, JSW-115), read again as it
                                         goes, so a run queued meanwhile joins, and its landings
@@ -214,7 +222,9 @@ usage: jsw.sh [--url URL] <command>
                                         its worktree (the run scope; refused to a session with a
                                         lane); --fresh starts a new session instead of resuming
                                         the last one; refused while a linked subagent works there,
-                                        unless --anyway. Prints the turn: its id is wait's RUN, and
+                                        unless --anyway, and so does a chat with little room
+                                        left; one at its context limit takes none (--fresh).
+                                        Prints the turn: its id is wait's RUN, and
                                         the reply is the chat's once it has ended
   playground agent ID AGENT [--session SID]
                                         link a subagent this lead started (AGENT: the id the Agent
@@ -721,17 +731,19 @@ cmd_run() {
   esac
   [ $# -ge 1 ] || usage
   local key="$1"; shift
-  local note_file="" mode="" profile="" note="" slug prev revisable instance pid
+  local note_file="" mode="" profile="" note="" anyway="" slug prev revisable instance pid
   while [ $# -gt 0 ]; do
     case "$1" in
       --note)    note_file="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;;
       --revise)  [ -z "$mode" ] || usage; mode=revise; shift ;;
       --fresh)   [ -z "$mode" ] || usage; mode=fresh; shift ;;
+      --anyway)  anyway=1; shift ;;
       --profile) profile="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;;
       *) usage ;;
     esac
   done
   if [ -n "$note_file" ]; then note=$(_read_file "$note_file") || exit $?; fi
+  [ -z "$anyway" ] || [ "$mode" = revise ] || die "$EX_USAGE" "--anyway goes with --revise: resume a session that has little room left"
   [ "$mode" = revise ] && [ -n "$profile" ] && die "$EX_USAGE" "a revision keeps its run's profile: --profile goes with a new run"
   _call GET "/api/v1/issues/$(_enc "$key")/work/"
   slug=$(jq -r '.project.slug' "$RESP_FILE")
@@ -743,7 +755,7 @@ cmd_run() {
     [ "$prev" != null ] || die "$EX_REFUSED" "$key has no $kind run to revise: run it without --revise"
     [ "$revisable" = true ] || die "$EX_REFUSED" "$kind run $(jq -r .id <<<"$prev") of $key is $(jq -r .status <<<"$prev"), and can't be revised: --fresh starts a new one"
     [ -n "$(printf '%s' "$note" | tr -d '[:space:]')" ] || die "$EX_USAGE" "a revision needs --note FILE: what to change"
-    _call POST "/api/v1/projects/$(_enc "$slug")/runs/$(jq -r .id <<<"$prev")/revise/" "$(jq -nc --arg n "$note" '{note: $n}')"
+    _call POST "/api/v1/projects/$(_enc "$slug")/runs/$(jq -r .id <<<"$prev")/revise/" "$(jq -nc --arg n "$note" --arg a "$anyway" '{note: $n} + (if $a == "" then {} else {anyway: true} end)')"
     _out; return
   fi
 
@@ -752,13 +764,17 @@ cmd_run() {
     jq --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
       .followup as $f | ($f.warm_until // "") as $w
       | ($w != "" and ($w | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z")) > $now) as $warm
-      | {choose: ["revise", "fresh"], run: .id, kind, status, outcome, session_id, warm: $warm, warm_until: $f.warm_until,
+      | {choose: (if .room.state == "none" then ["fresh"] else ["revise", "fresh"] end), room: (.room // null), run: .id, kind, status, outcome, session_id, warm: $warm, warm_until: $f.warm_until,
          context: $f.context, model: $f.model,
          revise_first_usd: (if $f.estimates then (if $warm then $f.estimates.resume.first_warm else $f.estimates.resume.first_cold end) else null end),
          revise_per_turn_usd: ($f.estimates.resume.per_turn // null),
          fresh_start_usd: (if $f.estimates then $f.estimates.fresh.first + $f.estimates.fresh.rediscovery else null end),
          fresh_per_turn_usd: ($f.estimates.fresh.per_turn // null), window_k_usd: $f.window_k_usd}' <<<"$prev" > "$BODY_FILE"
     cat "$BODY_FILE"
+    case "$(jq -r '.room.state // ""' "$BODY_FILE")" in
+      none) die "$EX_REFUSED" "$kind run $(jq -r .run "$BODY_FILE") of $key is at its context limit: say --fresh for a new run, with its report (jsw run show $(jq -r .run "$BODY_FILE")) as the note" ;;
+      little) die "$EX_REFUSED" "$kind run $(jq -r .run "$BODY_FILE") of $key has little room left ($(jq -r '"\(.room.context) of its \(.room.limit) tokens"' "$BODY_FILE")): say --fresh for a new run, with its report (jsw run show $(jq -r .run "$BODY_FILE")) as the note, or --revise --anyway --note FILE to resume it all the same" ;;
+    esac
     die "$EX_REFUSED" "$kind run $(jq -r .run "$BODY_FILE") of $key ended with a session ($(jq -r 'if .warm then "cache warm until \(.warm_until)" else "cache cold" end' "$BODY_FILE")): say --revise --note FILE to resume it, or --fresh for a new run"
   fi
 
@@ -792,7 +808,8 @@ cmd_runs() {
 
 # wait: the wake rule of the old watch-events.sh, on the app's long-poll — any change of these runs (a run's
 # status, a new ask, an ask's answer), never "an ask is already pending" (away-run-log-01 W1). --until ask: a new
-# ask, or the run's end (a run that ended never asks); --until end: a run's end. The cursor is taken before the runs
+# ask, or the run's end (a run that ended never asks); --until end: a run's end. A notice (NOTICE) wakes every form: it is
+# for whoever watches the run to decide on, and each comes once or twice in a run's life. The cursor is taken before the runs
 # are read, so nothing between the two is missed; `after` in the answer is the next wait's --after.
 #
 # --mine (JSW-111), instead of RUN…: every run of the calling agent session's own (a lead's: every lead session's, the
@@ -816,6 +833,7 @@ cmd_runs() {
 # on stdout, with the failure's exit code and its reason on stderr: `after` is where the next wait starts, so nothing
 # that happened meanwhile is skipped.
 LANDING_END='^landing\.(finished|cancelled)$'
+NOTICE='^(setup_)?run\.(over_time|context_high|context_limit)$'
 cmd_wait() {
   local until=change timeout=600 after="" runs=() mine=0 landing="" me=null r status deadline left w hit next types
   while [ $# -gt 0 ]; do
@@ -886,7 +904,7 @@ cmd_wait() {
       ids=$MINE_IDS; lids=$MINE_LANDINGS
       cp "$BODY_FILE" "$RESP_FILE"
     fi
-    hit=$(jq -c --argjson ids "$ids" --argjson lids "$lids" --argjson me "$me" --arg until "$until" --arg lend "$LANDING_END" '
+    hit=$(jq -c --argjson ids "$ids" --argjson lids "$lids" --argjson me "$me" --arg until "$until" --arg lend "$LANDING_END" --arg notice "$NOTICE" '
       first(.results[] | select(
         ((.subject_type == "Run" and (.subject_id as $s | any($ids[]; . == $s)))
           or ((.type | startswith("ask.")) and (.payload.run as $r | any($ids[]; . == $r)))
@@ -895,6 +913,7 @@ cmd_wait() {
         and ($until == "change"
           or (.type | test("^(setup_)?run\\.(finished|cancelled)$"))
           or (.type | test($lend))
+          or (.type | test($notice))
           or ($until == "ask" and .type == "ask.created")))) // empty' "$RESP_FILE")
     if [ -n "$hit" ]; then
       next=$(jq -r .id <<<"$hit")
@@ -904,9 +923,10 @@ cmd_wait() {
       fi
       r=$(jq -r 'if .subject_type == "Run" then .subject_id else .payload.run end' <<<"$hit")
       _request GET "/api/v1/runs/$r/" || _wfail $?   # failed: the cursor stays before the hit, so it is read again
-      jq --argjson e "$hit" --argjson a "$next" --argjson ids "$ids" --argjson lids "$lids" --arg until "$until" '{
+      jq --argjson e "$hit" --argjson a "$next" --argjson ids "$ids" --argjson lids "$lids" --arg until "$until" --arg notice "$NOTICE" '{
         woke: (if ($e.type | startswith("ask.created")) and $until != "end" then "ask"
-               elif ($e.type | test("^(setup_)?run\\.(finished|cancelled)$")) then "end" else "change" end),
+               elif ($e.type | test("^(setup_)?run\\.(finished|cancelled)$")) then "end"
+               elif ($e.type | test($notice)) then "notice" else "change" end),
         event: $e, run: ., ask: (if $e.subject_type == "RunAsk" then first(.asks[] | select(.id == $e.subject_id)) // null else null end),
         landing: null, after: $a, runs: $ids, landings: $lids}' "$RESP_FILE"
       return
@@ -1977,7 +1997,8 @@ cmd_playground() {
       local body; body=$(jq -nc --arg m "$text" '{message: $m}')
       # --fresh (backlog 688): the turn resumes nothing, so claude starts a new session; the next ones resume it.
       [ -z "$fresh" ] || body=$(printf '%s' "$body" | jq -c '. + {fresh: true}')
-      # --anyway: beside a linked subagent at work there, which a message waits for otherwise.
+      # --anyway: beside a linked subagent at work there, which a message waits for otherwise, or in a chat with little
+      # room left before its context limit.
       [ -z "$anyway" ] || body=$(printf '%s' "$body" | jq -c '. + {anyway: true}')
       _call POST "/api/v1/playgrounds/$id/chat/" "$body"
       jq "$_CHAT_TURN_JQ" "$RESP_FILE" ;;

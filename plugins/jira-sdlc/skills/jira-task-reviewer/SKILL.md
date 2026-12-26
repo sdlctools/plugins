@@ -2,7 +2,7 @@
 name: jira-task-reviewer
 description: Reviews the pull requests for the issue implied by the current worktree's branch — no issue-key argument. A single issue's PRs are reviewed against its base; a story's feature's against the story's branch, after which it reports the story's state and cuts the features that became ready; from a story's own worktree, once every feature has merged, it opens and reviews the story's PRs into its base. Records the verdict as the jsw/review commit status on each head (repos.sh record review), posts the report to GitHub and Jira, sends rejected issues back to In Progress, and stops at the story machine's next action. Never merges, never lands, and leaves the Done status to the user; ends at the story machine's next action, listing the PRs to merge in their order.
 disable-model-invocation: true
-allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/pr_base.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/check_assignee.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-reviewer" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Bash(printenv JSW_RUN_LIMIT_MIN JSW_RUN_DEADLINE), Bash(date -u *), Read, Grep, Glob, Write, AskUserQuestion
+allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jira.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/gh.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/pr_base.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/check_assignee.sh" *), Bash(bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/ensure_local_env.sh"), Bash(STATUSCHECK_RERUN="rerun /jira-sdlc:jira-task-reviewer" bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/statuscheck.sh" *), Bash(pwsh -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(powershell -NoProfile -File "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/win/*), Bash(git *), Bash(jq *), Bash(cat *), Bash(ls *), Bash(cd *), Bash(mkdir *), Bash(printf *), Bash(echo *), Bash(sed *), Bash(awk *), Bash(grep *), Bash(head *), Bash(tail *), Bash(wc *), Bash(sort *), Bash(test *), Bash(date -u *), Read, Grep, Glob, Write, AskUserQuestion
 ---
 
 <!-- contract: reviewer-note (contracts/reviewer-note.txt): the jira-sdlc web app parses it -->
@@ -231,23 +231,13 @@ Two things from it are load-bearing enough to state here as well:
 
 ## 3. Sequential per-PR review loop
 
-**The run's budget.** A run the web app started is told its time limit
-(`../_shared/jira-api-reference.md` §14, *A run's environment*); read it now and
-again before each long check (a test suite, a sweep):
-
-```bash
-printenv JSW_RUN_LIMIT_MIN JSW_RUN_DEADLINE; date -u +%Y-%m-%dT%H:%M:%SZ
-```
-
-`JSW_RUN_DEADLINE` (UTC) is a lower bound on when the app stops the run: plan
-against it, never treat it as exact (both unset: a run outside the app, no
-arithmetic). Run long checks in the background. Before one, write what you
-have so far into the report (`<RUN_DIR>/<RUN-KEY>-review-<prNumber>.md`, with the Write tool), so a
-stopped run leaves its findings. The time left can't cover a check plus
-recording the verdict → don't start it: say in the report which check didn't
-run and why (dimension 5), and record the verdict (step 4) on what you could
-check, or, when the approval rests on that check, none, saying so: a run cut off
-mid-check records nothing at all.
+**A run can be cut off** (a restart, the usage limit; never for its time). Run long
+checks in the background, and before one write what you have so far into the report
+(`<RUN_DIR>/<RUN-KEY>-review-<prNumber>.md`, with the Write tool), so its findings are
+kept. **The app says the conversation reached its context limit** (a run it started, in
+the words it announced) → start no other check: say in the report which didn't run and
+why (dimension 5), and record the verdict (step 4) on what you could check, or, when the
+approval rests on a check that didn't run, none, saying so; end as the app's message says.
 
 Iterate through **the PR set** — the OPEN rows the state check read. Treat each PR individually — do not hold results for
 a batch. The loop body below is the same for every PR in the set.
