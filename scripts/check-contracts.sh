@@ -412,9 +412,29 @@ contract_run jsw-api backlog-tags backlog_tags_reads
 run_show_reads() {
   local f="$P/jsw.sh"
   grep -qF 'show) [ $# -eq 1 ] || usage; _int RUN "$1"; _call GET "/api/v1/runs/$1/"; _out; return ;;' "$f" && echo 'GET /api/v1/runs/<id>/'
-  grep -qF 'subagents it went on without (unfinished_subagents)' "$f" && echo 'reads .id .status .outcome .report .unfinished_subagents'
+  grep -qF 'subagents it went on without (unfinished_subagents)' "$f" && grep -qF 'it goes on (go_on: {from, how, refused}' "$f" \
+    && echo 'reads .id .status .outcome .report .unfinished_subagents .go_on'
 }
 contract_run jsw-api run-show run_show_reads
+# JSW-177: run cancel and run resume, each through its run's project; and what run executor|reviewer reads of go_on.
+run_cancel_reads() {
+  local f="$P/jsw.sh"
+  grep -qF 'cancel) cmd_run_cancel "$@"; return ;;' "$f" && echo 'GET /api/v1/runs/<id>/'
+  grep -qF "slug=\$(jq -r '.project // empty' \"\$RESP_FILE\")" "$f" && echo 'reads .project'
+  grep -qF "_call POST \"/api/v1/projects/\$(_enc \"\$slug\")/runs/\$id/cancel/\" '{}'" "$f" && echo 'POST /api/v1/projects/<slug>/runs/<id>/cancel/'
+  grep -qF "cancelled, \`finished\` null while" "$f" && echo 'reads .id .status .error .finished'
+}
+contract_run jsw-api run-cancel run_cancel_reads
+run_resume_reads() {
+  local f="$P/jsw.sh"
+  grep -qF "how=\$(jq -r '.go_on.how // empty' <<<\"\$prev\"); refused=\$(jq -r '.go_on.refused // empty' <<<\"\$prev\")" "$f" \
+    && printf '%s\n' 'GET /api/v1/issues/<KEY>/work/' 'reads .runs.executor[0].go_on.how .runs.executor[0].go_on.refused'
+  grep -qF 'resume) cmd_run_resume "$@"; return ;;' "$f" && printf '%s\n' 'GET /api/v1/runs/<id>/' 'reads .project'
+  grep -qF '_call POST "/api/v1/projects/$(_enc "$slug")/runs/$id/resume/" "$(printf' "$f" && echo 'POST /api/v1/projects/<slug>/runs/<id>/resume/'
+  grep -qF '{now: $n} + (if . == "" then {} else {note: .} end) + (if $a then {anyway: true} else {} end)' "$f" \
+    && printf '%s\n' 'sends .now .note .anyway' 'reads .id .status .revises'
+}
+contract_run jsw-api run-resume run_resume_reads
 # JSW-128: run relink, its run's project from the run's detail, then the relink route, printed as the app answers it.
 relink_reads() {
   local f="$P/jsw.sh"

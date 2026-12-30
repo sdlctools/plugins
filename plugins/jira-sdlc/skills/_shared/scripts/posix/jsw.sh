@@ -96,21 +96,33 @@ usage: jsw.sh [--url URL] <command>
   status [--project SLUG]               the issues in flight (GET active/)
   issue KEY                             an issue's whole picture (GET issues/KEY/work/)
   run executor|reviewer KEY [--note FILE] [--revise [--anyway]|--fresh] [--profile NAME]
-                                        queue a run in the issue's instance; --revise resumes
-                                        the latest run's session with the note. A session with
+                                        queue a run in the issue's instance; --revise goes on in
+                                        the latest run's session with the note, whether it finished
+                                        or stopped. With neither flag, a run whose session can go on
+                                        shows the choices. A session with
                                         little room left is refused, with how much, unless
                                         --anyway; one at its context limit is always: start
                                         --fresh, with its report (run show) as the note
-  run show RUN                          a run, its outcome, report, PRs, cost and asks, and the
-                                        subagents it went on without (unfinished_subagents)
+  run show RUN                          a run, its outcome, report, PRs, cost and asks, the
+                                        subagents it went on without (unfinished_subagents), and how
+                                        it goes on (go_on: {from, how, refused}; how: resume, after
+                                        the usage limit; continue, it stopped short; changes, it
+                                        finished; start, it never had a conversation)
   run relink RUN                        read a finished run's record from the world again
                                         (JSW-128): an assigner's issues from Jira (those its
                                         account created in the run's window), an executor's or
                                         a reviewer's PRs from GitHub (by the issue's branch);
                                         an assigner's backlog request moves on. The plan scope
-  run resume RUN [--now]                resume a run stopped on the usage limit, in its session:
-                                        after the reset; --now at once, and the user's word that
-                                        the window is open (every run waiting for it goes too)
+  run cancel RUN                        stop a queued or running run, under your name. Its session
+                                        is kept: run resume goes on with it
+  run resume RUN [--note FILE] [--now] [--anyway]
+                                        the way on for a run that stopped, in its session: after a
+                                        cancel, a failure or a lost run at once, told how it stopped
+                                        and your note, if any; after the usage limit at its reset,
+                                        or with --now at once, the user's word that the window is
+                                        open (every run waiting for it goes too). --anyway: also
+                                        with little room left. One that finished is asked for
+                                        changes: --revise, above
   runs cost RUN…                        each run's own cost and its share of the usage window
   wait (RUN… | --mine) [--until ask|end|change] [--timeout D] [--after N]
                                         block until one of the runs changes (default), asks or
@@ -733,6 +745,7 @@ cmd_run() {
   local kind="${1-}"; shift || true
   case "$kind" in
     show) [ $# -eq 1 ] || usage; _int RUN "$1"; _call GET "/api/v1/runs/$1/"; _out; return ;;
+    cancel) cmd_run_cancel "$@"; return ;;
     resume) cmd_run_resume "$@"; return ;;
     relink) cmd_run_relink "$@"; return ;;
     executor|reviewer) : ;;
@@ -740,7 +753,7 @@ cmd_run() {
   esac
   [ $# -ge 1 ] || usage
   local key="$1"; shift
-  local note_file="" mode="" profile="" note="" anyway="" slug prev revisable instance pid
+  local note_file="" mode="" profile="" note="" anyway="" slug prev how refused instance pid
   while [ $# -gt 0 ]; do
     case "$1" in
       --note)    note_file="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;;
@@ -758,22 +771,28 @@ cmd_run() {
   slug=$(jq -r '.project.slug' "$RESP_FILE")
   prev=$(jq -c --arg k "$kind" '.runs[$k][0] // null' "$RESP_FILE")
   instance=$(jq -r '.shown // empty' "$RESP_FILE")
-  revisable=$(jq -r '.revisable // false' <<<"$prev")
+  # Whether its conversation goes on, and how, is the app's to say (JSW-177: the run's go_on, {from, how, refused}, null while
+  # it is under way), never judged here.
+  how=$(jq -r '.go_on.how // empty' <<<"$prev"); refused=$(jq -r '.go_on.refused // empty' <<<"$prev")
 
   if [ "$mode" = revise ]; then
     [ "$prev" != null ] || die "$EX_REFUSED" "$key has no $kind run to revise: run it without --revise"
-    [ "$revisable" = true ] || die "$EX_REFUSED" "$kind run $(jq -r .id <<<"$prev") of $key is $(jq -r .status <<<"$prev"), and can't be revised: --fresh starts a new one"
+    [ -n "$how" ] || die "$EX_REFUSED" "$kind run $(jq -r .id <<<"$prev") of $key is $(jq -r .status <<<"$prev"): it is under way"
+    [ -z "$refused" ] || die "$EX_REFUSED" "$refused"
+    [ "$how" != start ] || die "$EX_REFUSED" "$kind run $(jq -r .id <<<"$prev") of $key ended before it had a conversation, and none before it had one: run it without --revise"
     [ -n "$(printf '%s' "$note" | tr -d '[:space:]')" ] || die "$EX_USAGE" "a revision needs --note FILE: what to change"
     _call POST "/api/v1/projects/$(_enc "$slug")/runs/$(jq -r .id <<<"$prev")/revise/" "$(jq -nc --arg n "$note" --arg a "$anyway" '{note: $n} + (if $a == "" then {} else {anyway: true} end)')"
     _out; return
   fi
 
-  # Neither flag, and the latest run ended with a session: the choice is the caller's, with what each costs (JSW-38).
-  if [ -z "$mode" ] && [ "$revisable" = true ]; then
+  # Neither flag, and the latest run left a session to go on with: the choice is the caller's, with what each costs (JSW-38).
+  if [ -z "$mode" ] && [ -n "$how" ] && [ "$how" != start ]; then
+    [ -z "$refused" ] || [ "$(jq -r '.room.state // ""' <<<"$prev")" = none ] || die "$EX_REFUSED" "$refused"
     jq --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
       .followup as $f | ($f.warm_until // "") as $w
       | ($w != "" and ($w | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z")) > $now) as $warm
-      | {choose: (if .room.state == "none" then ["fresh"] else ["revise", "fresh"] end), room: (.room // null), run: .id, kind, status, outcome, session_id, warm: $warm, warm_until: $f.warm_until,
+      | {choose: (if .room.state == "none" then ["fresh"] elif .go_on.how == "changes" then ["revise", "fresh"] else ["resume", "revise", "fresh"] end),
+         go_on, room: (.room // null), run: .id, kind, status, outcome, session_id, warm: $warm, warm_until: $f.warm_until,
          context: $f.context, model: $f.model,
          revise_first_usd: (if $f.estimates then (if $warm then $f.estimates.resume.first_warm else $f.estimates.resume.first_cold end) else null end),
          revise_per_turn_usd: ($f.estimates.resume.per_turn // null),
@@ -784,6 +803,7 @@ cmd_run() {
       none) die "$EX_REFUSED" "$kind run $(jq -r .run "$BODY_FILE") of $key is at its context limit: say --fresh for a new run, with its report (jsw run show $(jq -r .run "$BODY_FILE")) as the note" ;;
       little) die "$EX_REFUSED" "$kind run $(jq -r .run "$BODY_FILE") of $key has little room left ($(jq -r '"\(.room.context) of its \(.room.limit) tokens"' "$BODY_FILE")): say --fresh for a new run, with its report (jsw run show $(jq -r .run "$BODY_FILE")) as the note, or --revise --anyway --note FILE to resume it all the same" ;;
     esac
+    [ "$how" = changes ] || die "$EX_REFUSED" "$kind run $(jq -r .run "$BODY_FILE") of $key stopped ($(jq -r 'if .go_on.how == "resume" then "on the usage limit" elif .status == "done" then "what was asked after it never started" else .status end' "$BODY_FILE")) and its session can go on: jsw run resume $(jq -r .run "$BODY_FILE") [--note FILE], or --revise --note FILE, or --fresh for a new run"
     die "$EX_REFUSED" "$kind run $(jq -r .run "$BODY_FILE") of $key ended with a session ($(jq -r 'if .warm then "cache warm until \(.warm_until)" else "cache cold" end' "$BODY_FILE")): say --revise --note FILE to resume it, or --fresh for a new run"
   fi
 
@@ -1740,24 +1760,43 @@ cmd_machine_wait() {
   done
 }
 
-# run resume RUN [--now] (JSW-65): the run's project from its detail, then the project's resume route. Without --now
-# it waits for the reset (refused when its resume is queued already); --now resumes at once, recorded as the user's
+# run cancel RUN (JSW-177): the run's project from its detail, then the project's cancel route. Who may is the app's to say,
+# by the run's kind; it is recorded under who this session is. It prints the run as it stands: cancelled, `finished` null while
+# its process still ends.
+cmd_run_cancel() {
+  [ $# -eq 1 ] || usage
+  local id="$1" slug
+  _int RUN "$id"
+  _call GET "/api/v1/runs/$id/"
+  slug=$(jq -r '.project // empty' "$RESP_FILE")
+  [ -n "$slug" ] || die "$EX_ERR" "run $id: the app didn't say its project"
+  _call POST "/api/v1/projects/$(_enc "$slug")/runs/$id/cancel/" '{}'
+  _out
+}
+
+# run resume RUN [--note FILE] [--now] [--anyway] (JSW-65; JSW-177: any run that stopped): the run's project from its detail,
+# then the project's resume route. How it goes on, or why not, is the app's answer. After the usage limit it waits for the
+# reset without --now (refused when its resume is queued already); --now resumes at once, recorded as the user's
 # word that the usage window is open, under who this session is.
 cmd_run_resume() {
-  local id="" now=false slug
+  local id="" now=false slug note_file="" note="" anyway=false
   while [ $# -gt 0 ]; do
     case "$1" in
       --now) now=true; shift ;;
+      --anyway) anyway=true; shift ;;
+      --note) [ $# -ge 2 ] || usage; note_file="$2"; shift 2 ;;
       -*) usage ;;
       *) [ -z "$id" ] || usage; id="$1"; shift ;;
     esac
   done
   [ -n "$id" ] || usage
   _int RUN "$id"
+  if [ -n "$note_file" ]; then note=$(_read_file "$note_file") || exit $?; fi
   _call GET "/api/v1/runs/$id/"
   slug=$(jq -r '.project // empty' "$RESP_FILE")
   [ -n "$slug" ] || die "$EX_ERR" "run $id: the app didn't say its project"
-  _call POST "/api/v1/projects/$(_enc "$slug")/runs/$id/resume/" "$(jq -nc --argjson n "$now" '{now: $n}')"
+  _call POST "/api/v1/projects/$(_enc "$slug")/runs/$id/resume/" "$(printf '%s' "$note" | jst_json_text | jq -c --argjson n "$now" --argjson a "$anyway" '
+    {now: $n} + (if . == "" then {} else {note: .} end) + (if $a then {anyway: true} else {} end)')"
   _out
 }
 

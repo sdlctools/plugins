@@ -1,7 +1,7 @@
 # contract: jsw-api
 # kind: script
 # source: skills/_shared/scripts/posix/jsw.sh
-# parser: core/version.py (API_VERSION), core/events.py (EVENTS_VERSION), core/agent_views.py (AgentRunsView), core/setup_runs.py (queue_run's run.queued), core/landing.py (agent_landings, landing_payload, queue_landing's landing.queued), core/views.py (LandingDetailView, IssueMergeView), core/playground_chat.py (read, turn_payload; core/views.py's PlaygroundChatView), core/playground_agents.py (link; core/views.py's PlaygroundAgentsView), core/backlog_views.py (ProjectBacklogActions; core/backlog.py's edit, merge, reject, reopen, done_by_issue, item_payload; core/backlog_tags.py), core/machine_job_views.py (row, detail, machine_payload), core/setup_views.py (run_relink; core/setup_runs.py's relink, detail; core/run_subagents.py), core/login_request_views.py (core/login_requests.py's ask, state_of, collect), core/front_door.py (X-Jsw-Ends-In, X-Jsw-Threads-Changed), core/lead_threads.py (add, edit, close, reopen, confirm, listing; core/agent_views.py's LeadThreads views)
+# parser: core/version.py (API_VERSION), core/events.py (EVENTS_VERSION), core/agent_views.py (AgentRunsView), core/setup_runs.py (queue_run's run.queued), core/landing.py (agent_landings, landing_payload, queue_landing's landing.queued), core/views.py (LandingDetailView, IssueMergeView), core/playground_chat.py (read, turn_payload; core/views.py's PlaygroundChatView), core/playground_agents.py (link; core/views.py's PlaygroundAgentsView), core/backlog_views.py (ProjectBacklogActions; core/backlog.py's edit, merge, reject, reopen, done_by_issue, item_payload; core/backlog_tags.py), core/machine_job_views.py (row, detail, machine_payload), core/setup_views.py (run_relink, run_cancel, run_resume; core/setup_runs.py's relink, detail, cancel_run, queue_resume; core/go_on.py; core/run_subagents.py), core/login_request_views.py (core/login_requests.py's ask, state_of, collect), core/front_door.py (X-Jsw-Ends-In, X-Jsw-Threads-Changed), core/lead_threads.py (add, edit, close, reopen, confirm, listing; core/agent_views.py's LeadThreads views)
 # checked-by: scripts/check-contracts.sh
 # what: the other way round (JSW-43): jsw.sh is a session's command over the app's API, and the app serves it. Every
 # call first reads `GET status/version/`, `{api, events}`, and stops (exit 7) unless both are the ones jsw.sh speaks
@@ -43,7 +43,16 @@
 # `run-show` is `run show RUN`, printed as the app answers it. `unfinished_subagents`: the subagents that stopped or failed
 # in the run and never finished since, `[{id, description, state, parent}]`, `state` `limit` (the plan's usage limit),
 # `failed`, `stopped` or `lost` (cut off), `parent` the subagent that started it ("" for the session itself); [] while it is
-# under way, and when all finished.
+# under way, and when all finished. `go_on` (JSW-177): how the run goes on, `{from, how, refused}`, null while it is under way:
+# `from` the run whose conversation goes on (null: none has one), `how` `resume` (it stopped on the usage limit), `continue`
+# (it stopped short, or what was asked after it never started), `changes` (it finished) or `start` (no conversation), `refused`
+# why it can't now, "" when it can. The app alone judges that (its core/go_on.py): jsw repeats its words.
+# `run-cancel` (JSW-177) is `run cancel RUN`: the run's project read from its detail, then its cancel route, recorded under the
+# caller's name; who may is the app's rule by the run's kind (403, its reason), and a run that has ended is a 400 that says
+# what it is. The answer is the run, `finished` null while its process still ends.
+# `run-resume` (JSW-65, JSW-177) is `run resume RUN`, the way on for any run that stopped: `now` always sent, `note` (a text) and
+# `anyway` only when given; answered 201 with the run that goes on, `revises` the one it goes on from; 400 with the rule's
+# reason. Its first two lines are what `run executor|reviewer KEY` reads before it starts anything: the latest run's `go_on`.
 # `relink` (JSW-128) is `run relink RUN`: the run's project read from its detail, then the relink route (the plan
 # scope), answered with the run as `run show` has it, its record read from the world again (an assigner's issue_keys
 # from Jira, an executor's or a reviewer's prs and pr_url from GitHub), and `relinked`: what it read and what moved.
@@ -147,7 +156,24 @@ exit=0
 
 === run-show
 GET /api/v1/runs/<id>/
-reads .id .status .outcome .report .unfinished_subagents
+reads .id .status .outcome .report .unfinished_subagents .go_on
+exit=0
+
+=== run-cancel
+GET /api/v1/runs/<id>/
+reads .project
+POST /api/v1/projects/<slug>/runs/<id>/cancel/
+reads .id .status .error .finished
+exit=0
+
+=== run-resume
+GET /api/v1/issues/<KEY>/work/
+reads .runs.executor[0].go_on.how .runs.executor[0].go_on.refused
+GET /api/v1/runs/<id>/
+reads .project
+POST /api/v1/projects/<slug>/runs/<id>/resume/
+sends .now .note .anyway
+reads .id .status .revises
 exit=0
 
 === relink

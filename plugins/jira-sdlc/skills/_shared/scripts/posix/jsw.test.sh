@@ -47,14 +47,18 @@ FOLLOWUP = {"measured": True, "model": "claude-opus-5-5", "context": 300000, "tu
                           "fresh": {"first": 0.26, "rediscovery": 0.6, "rediscovery_turns": 8, "per_turn": 0.07}}}
 RUNS = {
     10: {"id": 10, "kind": "executor", "status": "done", "issue_key": "JSW-1", "outcome": "pr", "revisable": True,
+         "go_on": {"from": 10, "how": "changes", "refused": ""},
          "session_id": "s-10", "own_cost_usd": 2.5, "session_cost_usd": 2.5, "tokens_cost_usd": 2.4,
          "cache_missed": False, "followup": FOLLOWUP, "report": "done.", "prs": [], "asks": [], "project": "p"},
-    11: {"id": 11, "kind": "reviewer", "status": "running", "issue_key": "JSW-1", "outcome": "", "revisable": False,
+    11: {"id": 11, "kind": "reviewer", "status": "running", "issue_key": "JSW-1", "outcome": "", "revisable": False, "go_on": None,
          "session_id": "s-11", "own_cost_usd": None, "session_cost_usd": None, "tokens_cost_usd": None,
          "cache_missed": None, "followup": None, "report": "", "prs": [], "asks": [QUESTION, PERMISSION], "project": "p"},
     # JSW-65: a run stopped on the usage limit, its resume queued for the reset (run 22).
     12: {"id": 12, "kind": "agent", "status": "failed", "outcome": "limit_stopped", "project": "p", "job": 5,
          "queued_resume": 22, "limit": {"window": "five_hour", "resets_at": "2026-12-01T00:50:00Z"}},
+    # JSW-177: one somebody cancelled; 14 another issue's, 15 an assigner's, 16 a Stack tab step's: not this session's to cancel.
+    13: {"id": 13, "kind": "executor", "status": "cancelled", "outcome": "", "project": "p", "issue_key": "JSW-1"},
+    14: {"id": 14, "kind": "executor", "status": "running", "project": "p", "issue_key": "JSW-9"},
 }
 # JSW-111: manager-1's own runs (agent/runs/), as CONFIG["mine"] lists them.
 for _i, _s in ((30, "running"), (31, "queued"), (32, "running"), (33, "queued"), (34, "done"), (35, "queued")):
@@ -285,7 +289,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(404, {"error": "instance 9 isn't a playground, and has no chat"})
         if p == "/api/v1/issues/JSW-1/work/":
             return self.send(200, {"key": "JSW-1", "project": {"slug": "p"}, "shown": 5,
-                                   "runs": {"executor": [{**RUNS[10], "room": CONFIG.get("room")}], "reviewer": [RUNS[11]], "assigner": []},
+                                   "runs": {"executor": [{**RUNS[10], "room": CONFIG.get("room"), **CONFIG.get("run10", {})}], "reviewer": [RUNS[11]], "assigner": []},
                                    "landings": [LANDINGS[50]]})
         if p == "/api/v1/issues/JSW-2/work/":   # never run: no previous run, no choice to make
             return self.send(200, {"key": "JSW-2", "project": {"slug": "p"}, "shown": 6,
@@ -324,6 +328,16 @@ class H(BaseHTTPRequestHandler):
                 return self.send(409, {"error": "run 12's resume (run 22) is already queued for the reset; --now resumes now"})
             return self.send(201, {"id": 22, "kind": "agent", "status": "queued", "revises": 12, "not_before": None,
                                    "limit_resume": True, "sent": body})
+        if p == "/api/v1/projects/p/runs/13/resume/" and m == "POST":  # JSW-177
+            return self.send(201, {"id": 23, "kind": "executor", "status": "queued", "revises": 13, "sent": body})
+        if p == "/api/v1/projects/p/runs/10/resume/" and m == "POST":
+            return self.send(400, {"error": "run 10 finished its work: say what to change"})
+        if p == "/api/v1/projects/p/runs/11/cancel/" and m == "POST":
+            return self.send(200, {**RUNS[11], "status": "cancelled", "error": "cancelled by manager-1 for admin", "finished": None})
+        if p == "/api/v1/projects/p/runs/14/cancel/" and m == "POST":
+            return self.send(403, {"error": "manager-1 can't run JSW-9: it isn't in its lane"})
+        if p == "/api/v1/projects/p/runs/10/cancel/" and m == "POST":
+            return self.send(400, {"error": "run 10 is done"})
         if p == "/api/v1/projects/p/runs/10/relink/" and m == "POST":  # JSW-128
             return self.send(200, {**RUNS[10], "issue_keys": [], "prs": [{"url": "https://github.com/o/r/pull/7"}],
                                    "pr_url": "https://github.com/o/r/pull/7", "relinked": {"prs": 1, "was": 0}})
@@ -728,6 +742,31 @@ printf 'and the docs\n' | J run executor JSW-1 --revise --note - >"$OUT" 2>"$ERR
 eq "it revises the latest run" "/api/v1/projects/p/runs/10/revise/" "$(last -r .path)"
 eq "with the note" '{"note":"and the docs"}' "$(last .body)"
 run run reviewer JSW-1 --revise --note "$TMP/note"; rc "revising a running run -> 5" 5 $?
+has "it says so" "reviewer run 11 of JSW-1 is running: it is under way" "$(cat "$ERR")"
+# JSW-177: how the latest run goes on is the app's to say (go_on); one that was stopped goes on too.
+stub config '{"run10": {"status": "cancelled", "go_on": {"from": 10, "how": "continue", "refused": ""}}}'
+run run executor JSW-1; rc "a cancelled run, no flag -> 5" 5 $?
+eq "its session is a choice" '["resume","revise","fresh"]' "$(jq -c .choose "$OUT")"
+eq "with the rule's answer" '{"from":10,"how":"continue","refused":""}' "$(jq -c .go_on "$OUT")"
+has "the reason names the way on" "stopped (cancelled) and its session can go on: jsw run resume 10 [--note FILE]" "$(cat "$ERR")"
+run run executor JSW-1 --revise --note "$TMP/note"; rc "--revise on a cancelled run -> 0" 0 $?
+eq "it is the latest run's" "/api/v1/projects/p/runs/10/revise/" "$(last -r .path)"
+stub config '{"run10": {"status": "failed", "outcome": "limit_stopped", "go_on": {"from": 10, "how": "resume", "refused": ""}}}'
+run run executor JSW-1; rc "one stopped on the usage limit, no flag -> 5" 5 $?
+has "it says which stop" "stopped (on the usage limit)" "$(cat "$ERR")"
+stub config '{"run10": {"go_on": {"from": 9, "how": "continue", "refused": ""}}}'
+run run executor JSW-1; has "a change that never reached it" "stopped (what was asked after it never started)" "$(cat "$ERR")"
+stub config '{"run10": {"go_on": {"from": 10, "how": "continue", "refused": "run 10 is still stopping: try again in a few seconds"}}}'
+run run executor JSW-1; rc "one the app refuses, no flag -> 5" 5 $?
+eq "the refusal is the app's" "jsw: run 10 is still stopping: try again in a few seconds" "$(cat "$ERR")"
+run run executor JSW-1 --revise --note "$TMP/note"; rc "and with --revise -> 5" 5 $?
+eq "the same words" "jsw: run 10 is still stopping: try again in a few seconds" "$(cat "$ERR")"
+stub config '{"run10": {"status": "cancelled", "go_on": {"from": null, "how": "start", "refused": ""}}}'
+run run executor JSW-1 --revise --note "$TMP/note"; rc "--revise with no conversation anywhere -> 5" 5 $?
+has "it is run anew" "ended before it had a conversation, and none before it had one: run it without --revise" "$(cat "$ERR")"
+run run executor JSW-1; rc "and without a flag it is -> 0" 0 $?
+eq "as a new run" "/api/v1/projects/p/instances/5/runs/" "$(last -r .path)"
+stub config '{"run10": {}}'
 run run executor JSW-404 --fresh; rc "run on an unknown issue -> 4" 4 $?
 timeout 10 bash "$JSW_SH" run executor JSW-2 --note >/dev/null 2>&1; rc "a flag without its value -> 2 (never a loop)" 2 $?
 run run executor JSW-2 --note "$TMP/no-such-note"; rc "a note file that isn't there -> 2" 2 $?
@@ -750,6 +789,34 @@ run run resume 99 --now; rc "run resume of no run -> 4" 4 $?
 run run resume; rc "run resume without a run -> 2" 2 $?
 run run resume 12 --later; rc "run resume with an unknown flag -> 2" 2 $?
 run run resume x; rc "run resume of a run that isn't a number -> 2" 2 $?
+# JSW-177: the way on for any run that stopped, with a note or without one.
+run run resume 13; rc "run resume of a cancelled run -> 0" 0 $?
+eq "with nothing said" 'POST /api/v1/projects/p/runs/13/resume/ {"now":false}' "$(last -r '.method + " " + .path + " " + (.body | tojson)')"
+eq "the answer is the run that goes on" '[23,13]' "$(jq -c '[.id, .revises]' "$OUT")"
+run run resume 13 --note "$TMP/note" --anyway; rc "with a note and --anyway -> 0" 0 $?
+eq "both are sent" '{"now":false,"note":"fix the test","anyway":true}' "$(last -c .body)"
+python3 -c 'print("ש" * 3000)' > "$TMP/hebrew"
+run run resume 13 --note "$TMP/hebrew"; rc "a long note in Hebrew -> 0" 0 $?
+eq "arrives whole" 3000 "$(last .body.note | jq -r 'length')"
+eq "and undamaged" 0 "$(last -r .body.note | grep -c $'\xef\xbf\xbd')"
+printf 'from stdin\n' | J run resume 13 --note - >"$OUT" 2>"$ERR"; rc "--note - (stdin) -> 0" 0 $?
+eq "is the note" '"from stdin"' "$(last .body.note)"
+run run resume 10; rc "of a run that finished -> 5" 5 $?
+has "the refusal is the app's" "run 10 finished its work: say what to change" "$(cat "$ERR")"
+run run resume 13 --note; rc "--note without a file -> 2" 2 $?
+run run resume 13 --note "$TMP/no-such-note"; rc "a note file that isn't there -> 2" 2 $?
+# JSW-177: run cancel RUN, through the run's own project; the app says who may.
+run run cancel 11; rc "run cancel -> 0" 0 $?
+eq "it cancels on the run's project" 'POST /api/v1/projects/p/runs/11/cancel/ {}' "$(last -r '.method + " " + .path + " " + (.body | tojson)')"
+eq "the answer is the run, still stopping" '["cancelled","cancelled by manager-1 for admin",null]' "$(jq -c '[.status, .error, .finished]' "$OUT")"
+run run cancel 14; rc "another issue's run -> 5" 5 $?
+has "the refusal is the app's" "it isn't in its lane" "$(cat "$ERR")"
+run run cancel 10; rc "a run that ended -> 5" 5 $?
+has "it says what it is now" "run 10 is done" "$(cat "$ERR")"
+run run cancel 99; rc "run cancel of no run -> 4" 4 $?
+run run cancel; rc "run cancel without a run -> 2" 2 $?
+run run cancel 10 11; rc "run cancel of two runs -> 2" 2 $?
+run run cancel x; rc "run cancel of a run that isn't a number -> 2" 2 $?
 # JSW-128: run relink RUN, through the run's own project.
 run run relink 10; rc "run relink -> 0" 0 $?
 eq "it relinks on the run's project" 'POST /api/v1/projects/p/runs/10/relink/ {}' \
