@@ -706,7 +706,21 @@ ______________________________________________________________________
   the lock and the ledger, it is trusted as git's credential is (whoever can push to origin), never a verdict.
 
 - **CI** is read through the Actions API (`/actions/runs?head_sha=…`), with the token's existing "Actions" permission
-  (a fine-grained token has no "Checks" permission); one read per head a gate is about to rule on.
+  (a fine-grained token has no "Checks" permission); one read per head a gate is about to rule on, and a second one, of
+  the repo's newest runs (`/actions/runs`, matched by the exact commit), when the first leaves something open: a count
+  above its runs, or a required workflow without a run (measured on 25 December: a count of 1, then 2, then 0, without a
+  run, for over 20 minutes, while the plain list had both, green). The one way both lists are read, by the machine and by
+  the app, is written in `contracts/gh.txt` with those answers as its cases (JSW-178). A head's CI then reads:
+
+  | Reading | When | What it does |
+  | -- | -- | -- |
+  | `green` | every required workflow passed on this commit | merges |
+  | `red` | one failed on it, in either list | refuses; its name is said |
+  | `pending`, running | one hasn't finished | waits |
+  | `pending`, not started | one has no run in either list | waits; the merge names it (`unstarted=`), and after five minutes the app's Landing tab says what to do |
+  | `pending`, can't tell yet | GitHub's count is above the runs of both lists | waits, never green; on any open head of a set it holds the set's first merge back, unless what can't be told is declared after-land |
+  | `after-land` | the workspace's PR, below | holds no member back; judged on the lander's commit |
+  | unknown | a read failed, or a full page whose count is higher | `unknown`: nothing merges |
 
 - **Which CI a gate waits for is the project owner's, declared in `.jst/`** (D13), never guessed from an empty run
   list (measured: "no CI" and "not started yet" look the same). Two lists, by where a PR goes, because an owner may
@@ -717,7 +731,20 @@ ______________________________________________________________________
 
   Empty = no CI gate there. A listed workflow with no run yet is `pending`; the newest run per (workflow, event)
   counts, a re-run is pending again, `skipped` and `neutral` pass. statuscheck checks that each named workflow exists
-  in the repo. Running CI on feature PRs (a `pull_request` trigger on story branches) is the owner's choice in their
+  in the repo.
+
+  **The checks only the merge can turn green** (JSW-178) are declared too, in `JST_CI_AFTER_LAND`: the workspace's own
+  workflows whose result says something about the recorded pair of members and about nothing else. Before the members
+  have merged, such a check runs on their old commits, so its red says nothing about the set (measured on 12 December: a
+  workspace PR recording the new plugin beside the older web app). While a member PR of the set is open, or a merged
+  one's commit is the lander's to put on the workspace's branch, a workspace PR whose every check that isn't green is
+  declared there reads `after-land`: neither red nor pending, so `ci.red` doesn't count it (`approved-red`,
+  `merging-red`, `refresh-broke-gates`). It is judged, not skipped: the lander's commit makes it run again, it counts as
+  any other from that commit on, and the workspace's PR merges last, only when it is green there. Any other red check of
+  the workspace, and every red check of a member, still refuses. A name counts only when a gate declares it and the
+  workspace's base has that workflow. Empty (the default): every check counts before the merge.
+
+  Running CI on feature PRs (a `pull_request` trigger on story branches) is the owner's choice in their
   workflow files; jira-sdlc's own repos turn it on.
 
 **QA settings, in the project's `.jst/`** (edited in the app's project settings; a headless run reads the same):
@@ -730,6 +757,7 @@ ______________________________________________________________________
 | `JST_QA_HOLD_TTL` | seconds, default 86400 | how long `hold`'s landing lock blocks every other landing before it is stale (JSW-90); an expired hold with a landing of its story's own busy under it is still that landing's lock, stale only past `JST_LOCK_TTL` (JSW-113) |
 | `JST_CI_REQUIRED` | workflow names, per repo, or empty | CI every PR into `development` must pass (D13) |
 | `JST_CI_REQUIRED_FEATURES` | workflow names, per repo, or empty | CI every feature PR into a story branch must pass (D13) |
+| `JST_CI_AFTER_LAND` | the workspace's own workflow names, or empty | those of them that only the merge can turn green: judged on the lander's commit, not before the members merge (JSW-178) |
 
 **The QA override** ("Land without passing QA", the user's, with a reason) is itself recorded: a `jsw/qa` status
 `success` whose description says "override by the user: <reason>", on the exact commits, so it never covers later

@@ -600,6 +600,24 @@ if ($WtRoot) {
             Add-Row $ciRow OK $ciList
         }
     }
+    # Twin of statuscheck.sh's ci_after_land (JSW-178): JST_CI_AFTER_LAND, the workspace's own checks that only the merge
+    # can turn green; a member's item, a workflow the workspace hasn't and one no gate names (word for word) WARN.
+    $alList = (@(([string](Get-Cfg 'JST_CI_AFTER_LAND')) -split '\s+' | Where-Object { $_ }) -join ' ')
+    if (-not $alList) { Add-Row 'ci_after_land' INFO 'none: every check counts before the merge' }
+    else {
+        $alGates = @((([string](Get-Cfg 'JST_CI_REQUIRED')) + ' ' + ([string](Get-Cfg 'JST_CI_REQUIRED_FEATURES'))) -split '\s+' | Where-Object { $_ })
+        $alBad = @()
+        foreach ($ciItem in ($alList -split ' ')) {
+            $ciWf = if ($ciItem.StartsWith('.:')) { $ciItem.Substring(2) } else { $ciItem }
+            $alWhy = ''
+            if ($ciWf.Contains(':')) { $alWhy = "a member's: only the workspace's own can be" }
+            elseif (-not (Test-CiWorkflow $WtRoot $ciWf)) { $alWhy = 'no such workflow' }
+            elseif (($alGates -cnotcontains $ciWf) -and ($alGates -cnotcontains ".:$ciWf")) { $alWhy = 'neither JST_CI_REQUIRED nor JST_CI_REQUIRED_FEATURES names it' }
+            if ($alWhy) { $alBad += "$ciItem ($alWhy)" }
+        }
+        if ($alBad.Count -gt 0) { Add-Row 'ci_after_land' WARN "$alList — ignored, each counts as any other check: $($alBad -join ', ')" }
+        else { Add-Row 'ci_after_land' OK $alList }
+    }
 }
 
 # --- story QA's settings (stories-spec.md §10, JSW-90) -------------------------

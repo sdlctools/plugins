@@ -11,7 +11,10 @@
 # --land), then (--land) refreshed= and qa=, `merged=<repo> <slug>#<n> <merge commit, 12 hex>` per PR this call merged, printed as it merges
 # (a call killed on a timeout has said what it merged),
 # `ci=pending|red <slug>#<n> <head, 12 hex>` when the CI gate stopped it on that PR (the app's CI wait reads this field,
-# never the error's words: pending → merge again later, with a new entry; red → stop), `landed=<the commit this call's
+# never the error's words: pending → merge again later, with a new entry; red → stop), under a pending one
+# `unstarted=<slug>#<n> <workflow>…` when required workflows have no run at all on that head (JSW-178: the app's Landing
+# tab says so once it has lasted five minutes; no such line when they run, or GitHub can't tell yet: gh.txt),
+# `landed=<the commit this call's
 # lander made, 12 hex>` or - (a refusal prints it only when the lander committed: the landing PR's CI pending on that
 # new head, review run 575; never the branch's own head when the pointers were already there), once the set has merged advance's `did=` and `notice=<KEY> ready-for-done` lines (repos-next.txt's advance,
 # run at once: ready for Done, the next features cut, a hold released), `after=<what failed>` when something failed once
@@ -39,13 +42,21 @@ ci=pending acme/parent#33 456789abcdef
 error=XX-6: acme/parent#33's CI is still running on 456789abcdef: merge again once it passes (user.sh merge XX-6)
 exit=1
 
+=== merge-ci-untold
+entry=14 user
+key=XX-5
+ci=pending acme/app#11 0123456789ab
+error=XX-5: GitHub can't tell yet what acme/app#11's CI reads on 0123456789ab (ci.yml): merge again once it can (user.sh merge XX-5)
+exit=1
+
 === merge-landed-ci-pending
 entry=11 policy
 key=XX-5
 merged=app acme/app#11 0123456789ab
 ci=pending acme/parent#4 89abcdef0123
+unstarted=acme/parent#4 ci.yml
 landed=89abcdef0123
-error=XX-5: acme/parent#4's CI is still running on 89abcdef0123: merge again once it passes (user.sh merge XX-5)
+error=XX-5: acme/parent#4's CI hasn't started on 89abcdef0123 (ci.yml): merge again once it passes; if it doesn't start within a few minutes, close the pull request on GitHub and open it again: the approval stays on the commit (user.sh merge XX-5)
 exit=1
 
 === merge-after-failed

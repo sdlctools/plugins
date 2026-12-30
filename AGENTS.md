@@ -359,7 +359,9 @@ bash scripts/check-contracts.sh [--no-delegate]
 # plan (posted once the round's plans are in), JST_QA off, reported and required, findings recorded and dismissed, a
 # failed round's fixes feature and a second round, the round limit, the override, R5 under each
 # JST_STORY_QA_ON_REFRESH (the hold letting its story's own work land, ending with the story, release-hold), every case of
-# contracts/record-qa.txt read back; each step re-run creates nothing new. Its land --check sweep (JSW-104) fails each git
+# contracts/record-qa.txt read back; each step re-run creates nothing new. And what GitHub's checks read before a merge
+# (JSW-178, its sections 15 to 15d, part checks): JST_CI_AFTER_LAND, a run only the plain list shows, not started, can't
+# tell yet. Its land --check sweep (JSW-104) fails each git
 # call one at a time (the fake git's FAKE_GIT_NTH): never lander on a failure, so a new git call without its exit
 # checked fails it. Run it after touching repos.sh, machine/
 # (rules/*.json too: a changed rule regenerates the spec's tables, bash scripts/gen-machine-tables.sh), jira.sh's
@@ -383,7 +385,7 @@ CHECK_MACHINE_ONLY=<part> bash scripts/check-machine.sh
 # an unreadable diff runs it, and a skipped job still leaves the run green).
 # Run it after touching machine/ or the reads under it (name one: feature-next, feature-refresh, feature-advance,
 # story-next, story-refresh, land, land-reland, create, land-hold, qa, findings, fixes: the last four story QA's, JSW-90;
-# hold-end, advance-jira, user-merge, user-land: JSW-91's, a hold ended by the next landing, advance's Jira reconcile,
+# ci: a head's checks read from both of GitHub's lists, JSW-178; hold-end, advance-jira, user-merge, user-land: JSW-91's, a hold ended by the next landing, advance's Jira reconcile,
 # user.sh's merge, relink and Land; cut: repos.sh cut on the machine's answer, JSW-93). Its cases are declared in one list, SWEEP_CASES at the top of
 # the script (`<name>: <label>`; the names are its own, which --sweep and sw_on read), as check-repos.sh's (JSW-112): a
 # name nobody declared exits 2, naming it; a declared case of a name asked for that the run didn't reach fails it,

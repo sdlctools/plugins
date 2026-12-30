@@ -330,8 +330,9 @@ else
     local stack_none='^\| (stack_doc \| INFO \| no (\.jst|stack\.d)/STACK\.md|stack \| INFO \| no \./stack) '
     # JSW-86: the story machine's requirement rows, git_version and jq, each exactly once (added when the base predates them).
     local machine_rows='^\| (git_version|jq) \| '
-    # JSW-89: the CI gate's two rows, ci_required and ci_required_features, each exactly once (INFO: none declared here).
-    local ci_rows='^\| (ci_required|ci_required_features) \| INFO \| none: '
+    # JSW-89: the CI gate's two rows, ci_required and ci_required_features, and JSW-178's ci_after_land, each exactly once
+    # (INFO: none declared here).
+    local ci_rows='^\| (ci_required|ci_required_features|ci_after_land) \| INFO \| none: '
     # JSW-90: story QA's settings row, story_qa, exactly once (INFO: every default here).
     local qa_row='^\| story_qa \| INFO \| JST_QA=reported \(default\) '
     # JSW-91: the user's commands' ask rule row, user_ask, exactly once (WARN: these fixtures write no Claude settings).
@@ -347,7 +348,7 @@ else
     if [ "$(grep -c '^| repo_strategy | INFO | single' "$LAB/sc.new.out")" = 1 ] && [ "$added" -ge 0 ] \
        && [ "$(grep -cE "$stack_none" "$LAB/sc.new.out")" = 1 ] \
        && [ "$(grep -cE "$machine_rows" "$LAB/sc.new.out")" = 2 ] \
-       && [ "$(grep -cE "$ci_rows" "$LAB/sc.new.out")" = 2 ] \
+       && [ "$(grep -cE "$ci_rows" "$LAB/sc.new.out")" = 3 ] \
        && [ "$(grep -cE "$qa_row" "$LAB/sc.new.out")" = 1 ] \
        && [ "$(grep -cE "$ask_row" "$LAB/sc.new.out")" = 1 ] \
        && [ "$(grep -cE "$perm_row" "$LAB/sc.new.out")" = 1 ] \

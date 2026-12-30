@@ -218,7 +218,25 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
   | ([$mmerged[] | .eff.landed] | any(. == "unknown")) as $landed_unknown
   # staged: the lander has put them on the root's branch, the head of the landing PR that merges last
   | ([$mmerged[] | .eff.staged // "no"] | all(. == "yes")) as $staged
-  | ([$mmerged[] | select(.eff.landed != "yes")
+  # The workspace's checks that only the merge can turn green (JST_CI_AFTER_LAND, collect's ci_after; JSW-178): while a
+  # member PR of the set is open, or a merged one's commit is still the lander's to put on the workspace's branch, the
+  # workspace's PR whose every check that isn't green is declared there reads after-land: neither red nor pending. From
+  # the lander's commit on (and with nothing left for it to land) they count as any other. A check not declared, one
+  # whose name isn't told, and every check of a member count as they read.
+  | ([$mparts[] | .eff | select(. != null)
+      | select(.state == "OPEN" or (.state == "MERGED" and (.staged // "no") != "yes" and .landed != "yes"))] | length > 0) as $before_land
+  | def ci_of($r; $p):
+      ([($p.ci_not // {})[][]] | unique) as $open
+      | if $before_land and $r.role == "root" and ($p.ci == "red" or $p.ci == "pending") and ($open | length) > 0
+           and ($open - ($r.ci_after // []) | length) == 0 then "after-land" else $p.ci end;
+    # one PR and its checks that aren't green, by name: "app#11 (ci.yml, lint.yml not started)"
+    def cilabel($r; $p):
+      ($p.ci_not // {}) as $n
+      | [(if $p.ci == "red" then ($n.red // []) else ($n.running // []) end | select(length > 0) | andjoin),
+         (if $p.ci == "red" then empty else ($n.unstarted // [] | select(length > 0) | "\(andjoin) not started") end),
+         (if $p.ci == "red" then empty else ($n.untold // [] | select(length > 0) | "\(andjoin): GitHub can't tell yet") end)] as $said
+      | prlabel($r; $p) + (if ($said | length) > 0 then " (\($said | join(", ")))" else "" end);
+    ([$mmerged[] | select(.eff.landed != "yes")
       | {repo: .r.repo, slug: .r.slug, sha: .eff.merge_oid, pr: prlabel(.r; .eff), base: .eff.base}]) as $moves
   | ([$open[] | select(.r.role == "root") | prlabel(.r; .eff)]) as $rootopen
   | (if ($rootopen | length) > 0 then ", then merge \($rootopen[0]) last" else "" end) as $rootlast
@@ -249,15 +267,18 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
   | ([$open[] | review_of(.r; .eff)]) as $rv
   | ([$open[] | .eff | select(.head_oid != .last_oid or (stale(.) != null))] | length == 0) as $review_read
   | ([$open[] | select((.eff.ci // "") | startswith("unknown"))] | length == 0) as $ci_read
-  | ([$open[] | select(.eff.ci == "red") | prlabel(.r; .eff)]) as $red
-  | ([$open[] | select(.eff.ci == "pending") | prlabel(.r; .eff)]) as $pend
+  | ([$open[] | select(ci_of(.r; .eff) == "red") | cilabel(.r; .eff)]) as $red
+  | ([$open[] | select(ci_of(.r; .eff) == "pending") | cilabel(.r; .eff)]) as $pend
+  | ([$open[] | select(ci_of(.r; .eff) == "after-land")] | first
+     | if . == null then "" else ([.eff.ci_not[][]] | unique) as $names
+         | "; \($names | andjoin) on \(prlabel(.r; .eff)) \(if ($names | length) > 1 then "are" else "is" end) judged once the members' commits are on it" end) as $latersaid
   # behind: the base has commits the branch lacks (in any repo whose PR hasn't merged); - with no branch
   | ([$live[] | .res.result // ""] | map(select(. == "behind" or . == "conflict" or . == "gitlink")) | length > 0) as $is_behind
   # An approval the script kept over a clean refresh (collect's kept: that refresh verified on this read) holds only
   # while the refresh verifies and CI isn't red on it (stories-spec §7): else refresh-broke-gates.
   | ([$open[] | . as $v | .eff | (if .kept == null and .carry != null then . + {kept: {of: (.carry.of | .[0:12]), ok: true, why: ""}} else . end)
       | select(.kept != null and review_of($v.r; .) == "success")
-      | select((.kept.ok == false) or .ci == "red")
+      | select((.kept.ok == false) or ci_of($v.r; .) == "red")
       | {l: prlabel($v.r; .), of: .kept.of, why: (if .kept.ok == false then .kept.why else "CI is red on it" end)}]) as $broken
   | {
       key: $k,
@@ -312,7 +333,11 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
                  | if $e == null then {repo: $r.repo, slug: $r.slug, pr: "-", state: "none", base: "-", head: "-", review: "-", ci: "-"}
                    else {repo: $r.repo, slug: $r.slug, pr: ($e.number | tostring), state: $e.state, base: $e.base,
                          head: ($e.head_oid | short), review: review_of($r; $e),
-                         ci: (if $e.state == "OPEN" and $r.ci_declared then ($e.ci // "-" | if startswith("unknown") then "-" else . end) else "-" end)}
+                         ci: (if $e.state == "OPEN" and $r.ci_declared then (ci_of($r; $e) // "-" | if startswith("unknown") then "-" else . end) else "-" end),
+                         # for repos.sh merge and the checks= lines, not printed as columns: whether a gate rules on
+                         # it, and the workflows that aren't green, by why
+                         gate: ($e.state == "OPEN" and $r.ci_declared),
+                         ci_not: (if $e.state == "OPEN" and $r.ci_declared then $e.ci_not else null end)}
                    end end]
       },
       text: {
@@ -333,6 +358,7 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
                    then "\($mmerged | map(prlabel(.r; .eff)) | andjoin) merged, their pointers on \($rootopen[0]): merge it last"
                    else "\($merged | map(prlabel(.r; .eff)) | andjoin) merged: merge \([$open[] | select(.r.role == "member") | prlabel(.r; .eff)] | andjoin)"
                         + (if $C.MEMBERS and ($mparts | length) > 0 then ", then land" else "" end) + $rootlast end)
+                  + $latersaid
                   + (if ($red | length) > 0 then "; CI is red on \($red | andjoin): fix it first"
                      elif ($pend | length) > 0 then "; CI pending on \($pend | andjoin): merge once it's green" else "" end)),
         half_merged_moved: "\($merged | map(prlabel(.r; .eff)) | andjoin) merged, \([$open[] | select(review_of(.r; .eff) != "success") | prlabel(.r; .eff)] | andjoin) open and its head moved since the approval",
@@ -343,6 +369,7 @@ def unit_named($F; $C; $k; $kind; $done; $summary):
                    + (if $C.MEMBERS and ($mparts | length) > 0
                       then "\([$open[] | select(.r.role == "member") | prlabel(.r; .eff)] | andjoin), then land\($rootlast)"
                       else "\($open | map(prlabel(.r; .eff)) | andjoin)" end)
+                   + $latersaid
                    + (if ($pend | length) > 0 then "; CI pending on \($pend | andjoin): merge once it's green" else "" end)),
         in_review: "\($open | map(prlabel(.r; .eff)) | andjoin) open, no jsw/review success on \(if ($open | length) == 1 then "its head" else "their heads" end)",
         done_not_merged: "Done in Jira, nothing merged: take it out of the story, or reopen it",

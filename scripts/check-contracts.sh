@@ -307,6 +307,49 @@ contract_run gh base-tip ghx api repos/acme/app/branches/development --jq .commi
 contract_run gh pr-merged-at ghx api repos/acme/app/pulls/7 --jq .merged_at
 contract_run gh review-status ghx api graphql -f "query=$REVIEW_Q"
 contract_run gh api-error ghx api repos/acme/app/actions/runs/999/jobs
+# What a head's checks read (JSW-178): each `ci-*` case's answers, the filtered list's then the plain one's, handed on by
+# gh.sh, and the machine's reading of them (machine/collect.sh mc_ci), which must be the case's `reads=`. The app's
+# reader reads the same cases (core/tests/test_contracts.py): one way, two readers.
+CI_SHA=0123456789abcdef0123456789abcdef01234567
+CI_FILTERED="repos/acme/app/actions/runs?head_sha=$CI_SHA&per_page=100" CI_PLAIN="repos/acme/app/actions/runs?per_page=100"
+mkdir -p "$LAB/cibin" "$LAB/cians"
+cat > "$LAB/cibin/gh" <<'GH'
+#!/usr/bin/env bash
+# answers the case in cians: `filtered`, `plain` (a file says what it prints), each call logged; none: it fails, as asked
+d="$(dirname "$0")/../cians"
+case "$*" in
+  "api repos/acme/app/actions/runs?head_sha=0123456789abcdef0123456789abcdef01234567&per_page=100") w=filtered ;;
+  "api repos/acme/app/actions/runs?per_page=100") w=plain ;;
+  *) echo "fake gh: unexpected: $*" >&2; exit 3 ;;
+esac
+echo "$w" >> "$d/asked"
+if [ -f "$d/$w" ]; then cat "$d/$w"; else sed 's/^stderr: //' "$d/fails" >&2; exit 1; fi
+GH
+chmod +x "$LAB/cibin/gh"
+ci_case() {   # ci_case <case> — its answers in place; prints nothing
+  rm -f "$LAB"/cians/*; : > "$LAB/cians/asked"
+  contract_body gh "$1" | sed -n '/^exit=/d; 1p' > "$LAB/cians/filtered"
+  contract_body gh "$1" | sed -n '/^exit=/d; /^stderr: /d; 2p' > "$LAB/cians/plain"; [ -s "$LAB/cians/plain" ] || rm -f "$LAB/cians/plain"
+  contract_body gh "$1" | grep '^stderr: ' > "$LAB/cians/fails"
+}
+ci_calls() {  # the two lists, as gh.sh hands them on: the plain one only when the case has an answer for it
+  ghci api "$CI_FILTERED" || return $?
+  if [ -f "$LAB/cians/plain" ] || [ -s "$LAB/cians/fails" ]; then ghci api "$CI_PLAIN"; fi
+}
+ghci() { (cd "$G" && PATH="$LAB/cibin:$PATH" GH_CONFIG_DIR="$LAB/ghcfg" bash "$P/gh.sh" "$@"); }
+ci_reads() {  # ci_reads <workflows> — mc_ci's reading, as a case's words: reads=<head> then the workflows not green
+  (cd "$G" && export PATH="$LAB/cibin:$PATH" GH_CONFIG_DIR="$LAB/ghcfg" && GH_SH="$P/gh.sh" TMOUT_CMD="" ERRF="$LAB/cians/err" \
+     && . "$P/machine/collect.sh" && mc_ci acme/app "$CI_SHA" "$1") \
+    | jq -r '"reads=\(.ci | split(" ")[0])" + ([.not | to_entries[] | select((.value | length) > 0) | " \(.key)=\(.value | join(","))"] | join(""))' 2>&1
+}
+for c in $(sed -n 's/^=== \(ci-[a-z-]*\) .*/\1/p' "$CONTRACTS_DIR/gh.txt"); do
+  ci_case "$c"; contract_run gh "$c" ci_calls
+  words=$(sed -n "s/^=== $c //p" "$CONTRACTS_DIR/gh.txt"); want=${words%% *}; want=${want#want=}
+  : > "$LAB/cians/asked"; got=$(ci_reads "$(printf '%s' "$want" | tr ',' ' ')")
+  [ "$got" = "${words#* }" ] && ok "gh/$c: the machine reads it so (${words#* })" || no "gh/$c: want ${words#* }, mc_ci reads: $got"
+  asked=filtered; if [ -f "$LAB/cians/plain" ] || [ -s "$LAB/cians/fails" ]; then asked="filtered plain"; fi
+  [ "$(paste -sd' ' "$LAB/cians/asked")" = "$asked" ] && ok "  …asking $asked, once each" || no "  …asked: $(paste -sd' ' "$LAB/cians/asked") (want $asked)"
+done
 
 # jsw.sh — the versions its handshake requires, which the app's GET status/version/ answers.
 versions() { printf '{"api": %s, "events": %s}\n' "$(sed -n 's/^JSW_API=\([0-9]*\).*/\1/p' "$P/jsw.sh")" \

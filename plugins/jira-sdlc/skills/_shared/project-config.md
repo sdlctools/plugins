@@ -225,6 +225,7 @@ same file (a local env may override each, as any plain key):
 | `<JST_QA_HOLD_TTL>` | seconds a `hold` on the landing lock (`JST_STORY_QA_ON_REFRESH=hold`) blocks every other landing before it is stale: the backstop, for a story nobody lands, closes or releases (a landing of the story's own busy under an expired hold still holds the lock until `JST_LOCK_TTL`) | `86400` |
 | `<JST_CI_REQUIRED>` | the CI every PR into the base branch must pass: space-separated `<repo>:<workflow file or name>` items (`.` or a bare workflow is the root's), e.g. `.:validator.yml jira-sdlc-web:ci.yml`. A listed workflow with no run yet is pending; empty is no CI gate | empty |
 | `<JST_CI_REQUIRED_FEATURES>` | the same, for every feature PR into a story's branch (the workflow must run on PRs into story branches: a `pull_request` trigger on `feature/**`, the owner's choice) | empty |
+| `<JST_CI_AFTER_LAND>` | for a project with members: the workspace's **own** workflows (file name or name, written word for word as `<JST_CI_REQUIRED>` or `<JST_CI_REQUIRED_FEATURES>` names them) that only the merge can turn green, because their result says something about the recorded pair of members **and about nothing else**. While a member PR of the set is open, one of them red or unfinished on the workspace's PR doesn't hold the members back; the lander's commit makes it run again, and the workspace's PR merges last, only when it is green there. **That is the condition for naming a workflow here**: one that also checks the workspace's own files doesn't belong in it, since a red it reports about them would be seen only after the members have merged. A member's item, a name no workflow of the workspace has and one no gate names change nothing (each counts as any other check): statuscheck's `ci_after_land` row says so | empty: every check counts before the merge |
 | `<JST_LOCK_TTL>` | seconds after which a story's lock (`refs/jsw/lock/<STORY>` on origin) is stale, taken over and reported | `600` |
 | `<JST_LEASE_TTL>` | seconds after which a run's worktree lease (`repos.sh lease`) is stale | `21600` |
 | `<JST_CREATE_SETTLE>` | seconds a refresh or fixes feature's create, recorded by the machine (`refs/jsw/created/<STORY>`) but not yet in Jira's search, holds a second create: after it, with its label still unfound, the create never happened and the next one goes ahead (`stories-spec.md` §10) | `600` |
@@ -234,8 +235,9 @@ and warns about a value that is none of the allowed ones.
 
 statuscheck's `ci_required` and `ci_required_features` rows check each listed workflow is one of its repo's (by its
 file under `.github/workflows/`, or its `name:`), read from the checkout: a gate waits for a listed workflow until it
-has run, so a misspelled one would hold every merge (WARN). This repo's own `.jst/jira-sdlc-tools.env` declares its
-lists as an example.
+has run, so a misspelled one would hold every merge (WARN). Its `ci_after_land` row names what
+`JST_CI_AFTER_LAND` declares, and warns about each name that changes nothing, saying why. This repo's own
+`.jst/jira-sdlc-tools.env` declares its lists as an example.
 
 ## Required (in `.jst/jira-sdlc-tools.local.env`)
 

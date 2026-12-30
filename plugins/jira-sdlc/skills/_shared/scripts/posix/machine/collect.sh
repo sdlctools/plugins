@@ -16,7 +16,8 @@
 #           branch, and by base on the story's branch (a merged feature whose branch is gone), with
 #           jsw/review on each PR's head commit.
 #   CI      next only: one Actions read per open PR head a declared CI gate rules on (JST_CI_REQUIRED,
-#           JST_CI_REQUIRED_FEATURES).
+#           JST_CI_REQUIRED_FEATURES), and a second one, the repo's newest runs, when the first leaves something open
+#           (mc_ci, JSW-178).
 # Each read is complete by its own sign or `unknown` (§3 principle 9): a Jira read that isn't, GraphQL
 # `errors` (gh exits 1 with partial data: the answer is parsed here), `hasNextPage`, a `totalCount` above
 # the nodes, a PR head that isn't its last commit, a ref the query and the fetch disagree on (it moved
@@ -241,28 +242,63 @@ mc_commit_status() {
   printf '%s\n' "$out"
 }
 
-# mc_ci <slug> <sha> <workflows> — the CI gate's reading of one head (stories-spec.md §10): the newest
-# run per (workflow, event) of each declared workflow (its file name, or its name); none yet → pending;
-# not completed → pending; skipped and neutral pass. green, pending, red, or `unknown <reason>`.
+# mc_ci <slug> <sha> <workflows> — the CI gate's reading of one head (stories-spec.md §10), as JSON: {ci, not}. ci: green,
+# pending, red, or `unknown <reason>`; not: the workflows that aren't green, by why: red, running, unstarted (no run of it
+# anywhere yet) and untold (GitHub can't tell yet: its count is above the runs it lists). The one way a head's checks are
+# read, the app's too, is written in the contract, with the answers of 25 December as its cases (JSW-178):
+# contract: gh (contracts/gh.txt)
+# Each list goes to jq on stdin, never as an argument: 100 runs are over a megabyte.
 mc_ci() {
-  local out
+  local out plain="" open
   out=$($TMOUT_CMD bash "$GH_SH" api "repos/$1/actions/runs?head_sha=$2&per_page=100" 2>"$ERRF") \
-    || { echo "unknown $1: the Actions read failed: $(mc_err)"; return; }
-  printf '%s' "$out" | jq -r --arg w "$3" '
-    if (.total_count // 0) > ((.workflow_runs // []) | length) then "unknown \(.total_count) runs, more than one page"
-    else (.workflow_runs // []) as $runs
-    | [ $w | split(" ")[] | select(length > 0) ] as $want
-    | [ $want[] as $n
-        | [ $runs[] | select(.name == $n or ((.path // "") | split("/") | last) == $n) ]
-        | if length == 0 then "pending"
-          else group_by(.event) | map(max_by(.run_number, .run_attempt, .created_at))
-            | map(if .status != "completed" then "pending"
-                  elif (.conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral") then "green"
-                  else "red" end)
-            | if index("red") then "red" elif index("pending") then "pending" else "green" end
-          end ]
-    | if index("red") then "red" elif index("pending") then "pending" else "green" end end'
+    || { mc_ci_unknown "$1: the Actions read failed: $(mc_err)"; return; }
+  # what the filtered list leaves open: full (more runs than its page), open (a count above its runs, a workflow without
+  # a run), closed, or, its answer being no list of runs, anything else
+  open=$(printf '%s' "$out" | jq -r --arg w "$3" --arg sha "$2" "$MC_CI_JQ"' ci_open' 2>/dev/null)
+  case "$open" in
+    closed) ;;
+    open) plain=$($TMOUT_CMD bash "$GH_SH" api "repos/$1/actions/runs?per_page=100" 2>"$ERRF") \
+            || { mc_ci_unknown "$1: the Actions read of its newest runs failed: $(mc_err)"; return; } ;;
+    full) mc_ci_unknown "$(printf '%s' "$out" | jq -r .total_count) runs, more than one page"; return ;;
+    *) mc_ci_unknown "$1: the Actions read answered no list of runs"; return ;;
+  esac
+  printf '%s\n%s\n' "$out" "$plain" | jq -sc --arg w "$3" --arg sha "$2" "$MC_CI_JQ"' ci_read' 2>/dev/null \
+    || mc_ci_unknown "$1: the Actions read answered no list of runs"
 }
+mc_ci_unknown() { jq -nc --arg r "$1" '{ci: ("unknown " + $r), not: {red: [], running: [], unstarted: [], untold: []}}'; }
+MC_CI_JQ='
+  def runs: if (.workflow_runs | type) == "array" then .workflow_runs else error("no list of runs") end;
+  def want: [$w | split(" ")[] | select(length > 0)];
+  def named($n): .name == $n or ((.path // "") | split("/") | last) == $n;
+  # the filtered list alone: does it leave something open?
+  def ci_open:
+    (.total_count // 0) as $count | runs as $runs
+    | if $count > ($runs | length) and ($runs | length) >= 100 then "full"
+      elif $count > ($runs | length) or ([want[] as $n | select([$runs[] | select(named($n))] | length == 0)] | length) > 0 then "open"
+      else "closed" end;
+  # one run in both lists counts once: its newest attempt, the one updated last, the completed one
+  def once: group_by(if .id == null then tojson else (.id | tostring) end)
+    | map(max_by(.run_attempt // 0, .updated_at // "", .status == "completed"));
+  # both lists as one (the plain one only when it was asked): of the plain list only the runs of exactly this commit
+  def ci_read:
+    (.[0].total_count // 0) as $count
+    | ([.[0] | runs[] | select((.head_sha // $sha) == $sha)] + [.[1:][] | runs[] | select(.head_sha == $sha)] | once) as $runs
+    | ($count > ($runs | length)) as $short
+    | [want[] as $n
+        | [$runs[] | select(named($n))]
+        | (if length == 0 then (if $short then "untold" else "unstarted" end)
+           else group_by(.event) | map(max_by(.run_number, .run_attempt, .created_at))
+             | map(if .status != "completed" then "running"
+                   elif (.conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral") then "green"
+                   else "red" end)
+             # a run nobody listed may be this workflow: it can change green and running, never a red already seen
+             | if index("red") then "red" elif $short then "untold" elif index("running") then "running" else "green" end
+           end) as $reads
+        | {name: $n, reads: $reads}] as $all
+    | {ci: (if any($all[]; .reads == "red") then "red" elif all($all[]; .reads == "green") then "green" else "pending" end),
+       not: ({red: [], running: [], unstarted: [], untold: []}
+             + ($all | map(select(.reads != "green")) | group_by(.reads) | map({(.[0].reads): map(.name)}) | add // {}))};
+'
 
 # mc_ci_for <repo> <kind> — the workflows a gate waits for in <repo> (D13): JST_CI_REQUIRED_FEATURES for a
 # feature's PRs into its story's branch, JST_CI_REQUIRED for the rest; items `<repo>:<workflow>`, a bare
@@ -275,6 +311,23 @@ mc_ci_for() {
     [ "$r" = "$1" ] && out="${out:+$out }$w"
   done
   printf '%s' "$out"
+}
+# mc_ci_after <dir> <base> — the workspace's own workflows that only the merge can turn green (JST_CI_AFTER_LAND, JSW-178),
+# as a JSON array: bare items, or `.:<workflow>`, compared word for word with those the gate declares (mc_ci_for). Declared,
+# never guessed, and never a word that says nothing: a member's item (`<repo>:<workflow>`) isn't one, nor a name no
+# workflow on origin/<base> has (by its file or its name:), so either counts as any other check. 1 when git can't say.
+mc_ci_after() {
+  local items files names rc
+  items=$(jq -nc --arg v "$(cfg JST_CI_AFTER_LAND || true)" \
+    '[$v | splits("[ \t]+") | select(length > 0) | ltrimstr(".:") | select(contains(":") | not)] | unique') || return 1
+  [ "$items" != "[]" ] || { printf '[]'; return 0; }
+  files=$(git -C "$1" ls-tree --name-only "refs/remotes/origin/$2" -- .github/workflows/ 2>/dev/null) || return 1
+  names=$(git -C "$1" grep -hE '^name:' "refs/remotes/origin/$2" -- .github/workflows/ 2>/dev/null); rc=$?
+  [ "$rc" -le 1 ] || return 1
+  jq -nc --argjson items "$items" --arg f "$files" --arg n "$names" '
+    ([$f | split("\n")[] | split("/") | last]
+     + [$n | split("\n")[] | sub("^name:[ \t]*"; "") | sub("[ \t\r]+$"; "") | gsub("^[\"\u0027]|[\"\u0027]$"; "")]) as $have
+    | [$items[] | select(. as $i | $have | index($i) != null)]'
 }
 
 # mc_parent_ref <dir> <role> <repo> <branch> — what a refresh merges in from <branch> (stories-spec §7, §13): the root's
@@ -615,13 +668,16 @@ EOF
     fi
   fi
   # CI, for next only: each open PR head of the issue a declared gate rules on.
-  local ci="{}" wf
+  local ci="{}" wf after="[]"
   if [ "$MC_VERB" = next ]; then
     wf=$(mc_ci_for "$repo" "$MC_KIND")
+    if [ "$role" = root ] && [ -n "$wf" ]; then
+      after=$(mc_ci_after "$dir" "$base") || { mc_fail "the workflows on origin/$base can't be read: read again"; return; }
+    fi
     if [ -n "$wf" ]; then
       while IFS= read -r t; do
         [ -n "$t" ] || continue
-        ci=$(printf '%s' "$ci" | jq -c --arg t "$t" --arg v "$(mc_ci "$slug" "$t" "$wf")" '. + {($t): $v}')
+        ci=$(printf '%s' "$ci" | jq -c --arg t "$t" --argjson v "$(mc_ci "$slug" "$t" "$wf")" '. + {($t): $v}')
       done <<EOF
 $(printf '%s' "$out" | jq -r --arg k "$MC_KEY" '.prs[] | select(.state == "OPEN" and .key == $k and (.cross | not)) | .head_oid')
 EOF
@@ -633,17 +689,18 @@ EOF
   printf '%s' "$out" | jq -c --arg r "$repo" --arg s "$slug" --arg ro "$role" --arg base "$base" --arg ob "$obase" --arg op "$oprod" \
     --arg sb "$sb" --argjson br "$lines" --argjson reach "$reach" --argjson landed "$landed" --argjson foreign "$foreign" \
     --argjson staged "$staged" --argjson landers "$landers" \
-    --argjson pointers "$pointers" --argjson ci "$ci" --arg wf "${wf:-}" --argjson kept "$kept" --argjson carry "$carry" \
+    --argjson pointers "$pointers" --argjson ci "$ci" --arg wf "${wf:-}" --argjson after "$after" --argjson kept "$kept" --argjson carry "$carry" \
     --argjson qplans "$qplans" --arg qat "$qat" --argjson qst "$qst" --argjson qkept "$qkept" --argjson qcarry "$qcarry" '
     {repo: $r, slug: $s, role: $ro, ok: true, reason: "", viewer, base: $base, own_base: $ob, own_prod: $op,
      base_tip: (.refs[$base].oid // null), own_base_tip: (.refs[$ob].oid // null),
      story_branch: (if $sb == "" then null else $sb end), story_tip: (if $sb == "" then null else .refs[$sb].oid end),
      story_qa: $qst, story_qa_at: (if $qat == "" then null else $qat end), story_qa_kept: $qkept, story_qa_carry: $qcarry,
      qa_plans: $qplans,
-     branches: $br, foreign: $foreign, pointers: $pointers, ci_declared: ($wf != ""),
+     branches: $br, foreign: $foreign, pointers: $pointers, ci_declared: ($wf != ""), ci_after: $after,
      prs: [.prs[] | . + {reach: $reach[.number | tostring], landed: $landed[.number | tostring],
                          staged: $staged[.number | tostring], kept: $kept[.number | tostring], carry: $carry[.number | tostring],
-                         ci: (if .state == "OPEN" then $ci[.head_oid] else null end)}
+                         ci: (if .state == "OPEN" then $ci[.head_oid].ci else null end),
+                         ci_not: (if .state == "OPEN" then $ci[.head_oid].not else null end)}
                   | (.number | tostring) as $n
                   | if $landers[$n] != null then . + {lander: $landers[$n], head_review: .review, review: $landers[$n].review}
                     else . end]}'

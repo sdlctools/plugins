@@ -15,7 +15,11 @@
 # cases keep the CI gate's two rows instead (JSW-89, stories-spec.md §10, D13): `ci_required` (JST_CI_REQUIRED, every
 # PR into the base) and `ci_required_features` (JST_CI_REQUIRED_FEATURES, every feature PR into a story's branch), each
 # OK naming its workflows, INFO when none is declared (no gate), WARN when one isn't a workflow of its repo's checkout
-# (by file under .github/workflows/, or its name:) or its repo isn't checked out here; never FAIL.
+# (by file under .github/workflows/, or its name:) or its repo isn't checked out here; never FAIL. The `ci-after-land*`
+# cases keep the third row (JSW-178), `ci_after_land` (JST_CI_AFTER_LAND: the workspace's own checks that only the merge
+# can turn green): INFO when none is declared, OK naming them, WARN naming each one that changes nothing and why (a
+# member's item, a workflow the workspace hasn't, one that neither JST_CI_REQUIRED nor JST_CI_REQUIRED_FEATURES names, word
+# for word); never FAIL.
 # The `qa-*` cases keep story QA's settings row instead (JSW-90, stories-spec.md §10): `story_qa`, INFO naming what the
 # story machine reads (JST_QA, JST_STORY_QA_ON_REFRESH, JST_STORY_QA_ROUNDS; `(default)` after an unset one), WARN when a
 # value is none of the allowed ones, saying what it is read as (the strictest: required, ask; rounds 3); never FAIL.
@@ -107,6 +111,27 @@ exit=1
 |---|---|---|
 | ci_required | WARN | no such workflow: nosuch.yml (by its file under .github/workflows/, or its name:) — a gate waits for a listed workflow until it runs, so it would never pass |
 | ci_required_features | WARN | validator.yml app:ci.yml — not checked out here, so unchecked: app:ci.yml |
+exit=1
+
+=== ci-after-land-none
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| ci_after_land | INFO | none: every check counts before the merge |
+exit=1
+
+=== ci-after-land
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| ci_after_land | OK | validator.yml |
+exit=1
+
+=== ci-after-land-ignored
+## jira-sdlc statuscheck — no issue key
+| check | status | detail |
+|---|---|---|
+| ci_after_land | WARN | validator.yml nosuch.yml other.yml app:ci.yml — ignored, each counts as any other check: nosuch.yml (no such workflow), other.yml (neither JST_CI_REQUIRED nor JST_CI_REQUIRED_FEATURES names it), app:ci.yml (a member's: only the workspace's own can be) |
 exit=1
 
 === qa-defaults

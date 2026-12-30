@@ -1,12 +1,13 @@
 # contract: gh
 # kind: script
 # source: skills/_shared/scripts/posix/gh.sh
-# parser: core/landing.py (_ci_rows, _checks, _view, base_tips, merged_at), core/merge_policy.py (ci_refusal), core/records.py (read_status)
+# source: skills/_shared/scripts/posix/machine/collect.sh (mc_ci: what a head's checks read)
+# parser: core/landing.py (head_runs, _ci_rows, _checks, _view, base_tips, merged_at), core/merge_policy.py (ci_refusal), core/records.py (read_status)
 # checked-by: scripts/check-contracts.sh
 # what: every GitHub call the app makes goes through gh.sh, with the project's GITHUB_PAT_TOKEN per request (JST-331;
 # never a `gh auth login`); gh's own answer passes through unchanged, stdout and exit code. Before a merge (JSW-28):
 # `gh.sh api "repos/<slug>/actions/runs?head_sha=<sha>&per_page=100"`, then `…/actions/runs/<id>/jobs?per_page=100`:
-# the PR head's CI from GitHub Actions; per workflow its latest run, each job a row (name, state, link, its run's name
+# the PR head's CI from GitHub Actions (what they read: below); per workflow its latest run, each job a row (name, state, link, its run's name
 # as workflow), bucketed as `gh pr checks` does (pending until completed, then by conclusion); a run without jobs (a
 # workflow that failed to start) is a row of its own; no runs = no checks; a non-zero exit (a 403 included) or a
 # non-JSON answer is an error, never "0 checks". Needs the PAT's Actions: read, on the workspace repo too (its landing
@@ -26,11 +27,80 @@
 # never statusCheckRollup, which mixes in the check runs a fine-grained PAT can't read. Needs Commit statuses: read and
 # write: the records (jsw/review, jsw/land, jsw/qa) are posted through gh.sh too (`api -X POST repos/<slug>/statuses/<sha>`:
 # repos.sh record review, the lander, record qa; JSW-117).
+# What a head's checks read (JSW-178), one way, written here and read by both members: machine/collect.sh (mc_ci, the CI
+# gate) and core/landing.py (head_runs, the merge check's list). `want` are the workflows a gate declares for the repo
+# (file name or name). On 25 December the filtered list answered a count of 1, then 2, then 0, always with no runs, for
+# more than 20 minutes, while the plain list had both runs of that head, green. So:
+#   1. the filtered list, `repos/<slug>/actions/runs?head_sha=<sha>&per_page=100`. A full page (100 runs) whose count is
+#      higher is "more than one page": unknown.
+#   2. it leaves something open when its count is above its runs, or a wanted workflow has no run in it: then, once, the
+#      plain list, `repos/<slug>/actions/runs?per_page=100` (the newest page of the repo's runs), of which only the runs
+#      whose head_sha is exactly this commit count. A read that fails or passes its time limit is unknown, either one.
+#   3. both lists are one: a run in both counts once, its newest attempt (the one updated last, then the completed one).
+#   4. per wanted workflow the newest run of each event (run number, then attempt, then when it was created): a failed one
+#      is red, whatever else is open; one not completed is running; success, skipped and neutral are green.
+#   5. while the filtered count is still above the runs of both lists, a run nobody listed may be any workflow's: each
+#      wanted workflow that isn't red is untold ("can't tell yet"), never green. A wanted workflow with no run in either
+#      list, the count covered, is unstarted ("not started yet").
+#   6. the head reads red when one is red, else green when every one is green, else pending: running, unstarted and untold
+#      all wait, and none is ever green.
+# The `ci-*` cases are that: the filtered list's answer, then the plain one's when the first left something open (no
+# second line: it isn't asked), `want=` the workflows, `reads=` the head, and `red=`, `running=`, `unstarted=`, `untold=`
+# the workflows that aren't green, comma-separated. Both members' tests read each of them.
 # The api answers below are GitHub's shapes, cut down to the fields the app reads.
 
 === actions-runs
 {"total_count":2,"workflow_runs":[{"id":500,"name":"CI","workflow_id":11,"status":"completed","conclusion":"failure"},{"id":501,"name":"CI","workflow_id":11,"status":"completed","conclusion":"success"}]}
 exit=0
+
+=== ci-count-one want=contracts.yml reads=green
+{"total_count":1,"workflow_runs":[]}
+{"total_count":900,"workflow_runs":[{"id":163,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"0123456789abcdef0123456789abcdef01234567","run_number":302,"run_attempt":1,"status":"completed","conclusion":"success","created_at":"2026-12-25T09:01:00Z","updated_at":"2026-12-25T09:04:00Z"},{"id":162,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"0123456789abcdef0123456789abcdef01234567","run_number":301,"run_attempt":1,"status":"completed","conclusion":"success","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"},{"id":161,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"89abcdef0123456789abcdef0123456789abcdef","run_number":300,"run_attempt":1,"status":"completed","conclusion":"failure","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"}]}
+exit=0
+
+=== ci-count-two want=contracts.yml reads=green
+{"total_count":2,"workflow_runs":[]}
+{"total_count":900,"workflow_runs":[{"id":163,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"0123456789abcdef0123456789abcdef01234567","run_number":302,"run_attempt":1,"status":"completed","conclusion":"success","created_at":"2026-12-25T09:01:00Z","updated_at":"2026-12-25T09:04:00Z"},{"id":162,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"0123456789abcdef0123456789abcdef01234567","run_number":301,"run_attempt":1,"status":"completed","conclusion":"success","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"},{"id":161,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"89abcdef0123456789abcdef0123456789abcdef","run_number":300,"run_attempt":1,"status":"completed","conclusion":"failure","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"}]}
+exit=0
+
+=== ci-count-none want=contracts.yml reads=green
+{"total_count":0,"workflow_runs":[]}
+{"total_count":900,"workflow_runs":[{"id":163,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"0123456789abcdef0123456789abcdef01234567","run_number":302,"run_attempt":1,"status":"completed","conclusion":"success","created_at":"2026-12-25T09:01:00Z","updated_at":"2026-12-25T09:04:00Z"},{"id":162,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"0123456789abcdef0123456789abcdef01234567","run_number":301,"run_attempt":1,"status":"completed","conclusion":"success","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"},{"id":161,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"89abcdef0123456789abcdef0123456789abcdef","run_number":300,"run_attempt":1,"status":"completed","conclusion":"failure","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"}]}
+exit=0
+
+=== ci-plain-red want=contracts.yml reads=red red=contracts.yml
+{"total_count":1,"workflow_runs":[]}
+{"total_count":900,"workflow_runs":[{"id":163,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"0123456789abcdef0123456789abcdef01234567","run_number":1,"run_attempt":1,"status":"completed","conclusion":"failure","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"},{"id":161,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"89abcdef0123456789abcdef0123456789abcdef","run_number":300,"run_attempt":1,"status":"completed","conclusion":"failure","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"}]}
+exit=0
+
+=== ci-plain-newer-attempt want=contracts.yml reads=pending running=contracts.yml
+{"total_count":2,"workflow_runs":[{"id":162,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"0123456789abcdef0123456789abcdef01234567","run_number":301,"run_attempt":1,"status":"completed","conclusion":"success","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"}]}
+{"total_count":900,"workflow_runs":[{"id":162,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"0123456789abcdef0123456789abcdef01234567","run_number":301,"run_attempt":2,"status":"in_progress","conclusion":null,"created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:10:00Z"},{"id":163,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"0123456789abcdef0123456789abcdef01234567","run_number":300,"run_attempt":1,"status":"completed","conclusion":"success","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"},{"id":161,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"89abcdef0123456789abcdef0123456789abcdef","run_number":300,"run_attempt":1,"status":"completed","conclusion":"failure","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"}]}
+exit=0
+
+=== ci-untold want=contracts.yml reads=pending untold=contracts.yml
+{"total_count":2,"workflow_runs":[{"id":162,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"0123456789abcdef0123456789abcdef01234567","run_number":1,"run_attempt":1,"status":"completed","conclusion":"success","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"}]}
+{"total_count":900,"workflow_runs":[{"id":162,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"0123456789abcdef0123456789abcdef01234567","run_number":1,"run_attempt":1,"status":"completed","conclusion":"success","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"},{"id":161,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"89abcdef0123456789abcdef0123456789abcdef","run_number":300,"run_attempt":1,"status":"completed","conclusion":"failure","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"}]}
+exit=0
+
+=== ci-unstarted want=contracts.yml reads=pending unstarted=contracts.yml
+{"total_count":0,"workflow_runs":[]}
+{"total_count":900,"workflow_runs":[{"id":161,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"89abcdef0123456789abcdef0123456789abcdef","run_number":300,"run_attempt":1,"status":"completed","conclusion":"failure","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"}]}
+exit=0
+
+=== ci-one-unstarted want=ci.yml,Contracts reads=pending unstarted=Contracts
+{"total_count":1,"workflow_runs":[{"id":170,"name":"CI","path":".github/workflows/ci.yml","event":"pull_request","head_sha":"0123456789abcdef0123456789abcdef01234567","run_number":1,"run_attempt":1,"status":"completed","conclusion":"success","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"}]}
+{"total_count":900,"workflow_runs":[{"id":170,"name":"CI","path":".github/workflows/ci.yml","event":"pull_request","head_sha":"0123456789abcdef0123456789abcdef01234567","run_number":1,"run_attempt":1,"status":"completed","conclusion":"success","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"},{"id":161,"name":"Contracts","path":".github/workflows/contracts.yml","event":"pull_request","head_sha":"89abcdef0123456789abcdef0123456789abcdef","run_number":300,"run_attempt":1,"status":"completed","conclusion":"failure","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"}]}
+exit=0
+
+=== ci-filtered-enough want=ci.yml reads=red red=ci.yml
+{"total_count":1,"workflow_runs":[{"id":170,"name":"CI","path":".github/workflows/ci.yml","event":"pull_request","head_sha":"0123456789abcdef0123456789abcdef01234567","run_number":1,"run_attempt":1,"status":"completed","conclusion":"failure","created_at":"2026-12-25T09:00:00Z","updated_at":"2026-12-25T09:04:00Z"}]}
+exit=0
+
+=== ci-plain-fails want=contracts.yml reads=unknown
+{"total_count":0,"workflow_runs":[]}
+stderr: gh: Bad Gateway (HTTP 502)
+exit=1
 
 === actions-jobs
 {"total_count":2,"jobs":[{"id":9001,"name":"backend","status":"completed","conclusion":"success","html_url":"https://github.com/acme/app/actions/runs/501/job/9001"},{"id":9002,"name":"frontend","status":"in_progress","conclusion":null,"html_url":"https://github.com/acme/app/actions/runs/501/job/9002"}]}

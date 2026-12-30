@@ -646,6 +646,25 @@ if [ -n "$WT_ROOT" ]; then
       row "$CI_ROW" OK "$CI_LIST"
     fi
   done
+  # JST_CI_AFTER_LAND (JSW-178): the workspace's own checks that only the merge can turn green, judged on the lander's
+  # commit. A name that says nothing changes nothing (the machine counts it as any other check), and is told here: a
+  # member's item, a workflow the workspace hasn't, one no gate waits for (word for word as a gate names it).
+  AL_LIST=$(cfg JST_CI_AFTER_LAND || true); AL_LIST=$(printf '%s' "$AL_LIST" | xargs 2>/dev/null || true)
+  if [ -z "$AL_LIST" ]; then row ci_after_land INFO "none: every check counts before the merge"
+  else
+    AL_GATES=" $( { cfg JST_CI_REQUIRED || true; echo; cfg JST_CI_REQUIRED_FEATURES || true; } | xargs 2>/dev/null || true) "; AL_BAD=""
+    for CI_ITEM in $AL_LIST; do
+      CI_WF=${CI_ITEM#.:}; AL_WHY=""
+      case "$CI_WF" in
+        *:*) AL_WHY="a member's: only the workspace's own can be" ;;
+        *) if ! ci_has "$WT_ROOT" "$CI_WF"; then AL_WHY="no such workflow"
+           else case "$AL_GATES" in *" $CI_WF "*|*" .:$CI_WF "*) ;; *) AL_WHY="neither JST_CI_REQUIRED nor JST_CI_REQUIRED_FEATURES names it" ;; esac; fi ;;
+      esac
+      [ -z "$AL_WHY" ] || AL_BAD="$AL_BAD${AL_BAD:+, }$CI_ITEM ($AL_WHY)"
+    done
+    if [ -n "$AL_BAD" ]; then row ci_after_land WARN "$AL_LIST — ignored, each counts as any other check: $AL_BAD"
+    else row ci_after_land OK "$AL_LIST"; fi
+  fi
 fi
 
 # --- story QA's settings (stories-spec.md §10, JSW-90) ---------------------------

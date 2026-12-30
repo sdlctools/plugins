@@ -137,6 +137,23 @@ contract_run statuscheck ci-required scci "$LAB/own"
 sed -i.bak '/^JST_CI_REQUIRED/d' "$LAB/own/.jst/jira-sdlc-tools.env"
 printf 'JST_CI_REQUIRED=Validator nosuch.yml\nJST_CI_REQUIRED_FEATURES=validator.yml app:ci.yml\n' >> "$LAB/own/.jst/jira-sdlc-tools.env"
 contract_run statuscheck ci-required-missing scci "$LAB/own"
+# JST_CI_AFTER_LAND (JSW-178): the workspace's own checks judged after the land. A name that says nothing WARNs, saying why:
+# no such workflow, one no gate names, a member's.
+scal() { local o rc; o=$( (cd "$1" && bash "$P/statuscheck.sh" --role executor 2>/dev/null); echo "rc=$?"); rc=${o##*rc=}
+  printf '%s\n' "${o%rc=*}" | grep -E '^## |^\| check \||^\|---|^\| ci_after_land'; return "$rc"; }
+contract_run statuscheck ci-after-land-none scal "$LAB/own"
+sed -i.bak '/^JST_CI_REQUIRED/d' "$LAB/own/.jst/jira-sdlc-tools.env"
+printf 'JST_CI_REQUIRED=.:validator.yml\nJST_CI_AFTER_LAND=validator.yml\n' >> "$LAB/own/.jst/jira-sdlc-tools.env"
+contract_run statuscheck ci-after-land scal "$LAB/own"
+printf 'name: Other\non: [pull_request]\n' > "$LAB/own/.github/workflows/other.yml"
+sed -i.bak '/^JST_CI_AFTER_LAND/d' "$LAB/own/.jst/jira-sdlc-tools.env"
+printf 'JST_CI_AFTER_LAND=validator.yml nosuch.yml other.yml app:ci.yml\n' >> "$LAB/own/.jst/jira-sdlc-tools.env"
+contract_run statuscheck ci-after-land-ignored scal "$LAB/own"
+if [ -n "$PORTS" ] && command -v pwsh >/dev/null 2>&1; then
+  is "  ci_after_land: statuscheck.ps1 prints the same row" \
+    "$(cd "$LAB/own" && STATUSCHECK_FORCE_OS=linux pwsh -NoProfile -File "$P/../win/statuscheck.ps1" --role executor 2>/dev/null | tr -d '\r' | grep '^| ci_after_land')" "$(scal "$LAB/own" | grep '^| ci_after_land')"
+fi
+sed -i.bak '/^JST_CI_AFTER_LAND/d' "$LAB/own/.jst/jira-sdlc-tools.env"
 sed -i.bak '/^JST_CI_REQUIRED/d' "$LAB/own/.jst/jira-sdlc-tools.env"; rm -rf "$LAB/own/.github" "$LAB/own/.jst/jira-sdlc-tools.env.bak"
 # Story QA's settings (JSW-90, stories-spec.md §10): the story_qa row says what the machine reads, defaults named; a value
 # that is none of the allowed ones WARNs, saying what it is read as (the strictest), never FAILs.

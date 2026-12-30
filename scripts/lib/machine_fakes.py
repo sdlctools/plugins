@@ -9,7 +9,12 @@ Three entry points, one state directory ($FAKE_STATE):
                                           as GitHub answers it), `api repos/<slug>/commits/<sha>/pulls` (the
                                           commit-to-PR index: [] while the repo's `index_lag` switch is on, as GitHub
                                           answers right after a merge), `api repos/<slug>/pulls/<n>` (one PR by
-                                          number, consistent at once), `api repos/<slug>/actions/runs?head_sha=…` (CI), `api -X POST
+                                          number, consistent at once), `api repos/<slug>/actions/runs?head_sha=…` (CI: the
+                                          filtered list) and `…/actions/runs?per_page=100` (the plain one, every
+                                          head's, newest first), as contracts/gh.txt says the two are read; the
+                                          repo's switches `runs_count` (the filtered list answers this count and no
+                                          run, as on 25 December), `runs_extra` (its count is this much above its
+                                          runs), `runs_fail` (filtered or plain: that read fails), `api -X POST
                                           repos/<slug>/statuses/<sha> -f …` (record review's post: the status as
                                           GitHub answers it, kept hidden from reads while the repo's `stale`
                                           switch is on, as GitHub can answer the old one right after a write);
@@ -278,10 +283,23 @@ def gh_main(args):
         path, _, q = args[1].partition("?")
         slug = "/".join(path.split("/")[1:3])
         sha = urllib.parse.parse_qs(q).get("head_sha", [""])[0]
-        log(f"gh {slug} runs")
+        which = "filtered" if sha else "plain"
+        log(f"gh {slug} runs" if sha else f"gh {slug} all-runs")
         st = gh_state()
+        repo = st["repos"].get(slug) or {}
+        if repo.get("runs_fail") == which:
+            print("gh: Bad Gateway (HTTP 502)", file=sys.stderr)
+            return 1
+        if not sha:
+            runs = [r for k, rows in st["runs"].items() if k.startswith(f"{slug}@") for r in rows]
+            runs.sort(key=lambda r: r["id"], reverse=True)
+            print(json.dumps({"total_count": len(runs), "workflow_runs": runs[:100]}))
+            return 0
         runs = st["runs"].get(f"{slug}@{sha}", [])
-        print(json.dumps({"total_count": len(runs), "workflow_runs": runs}))
+        if repo.get("runs_count"):
+            print(json.dumps({"total_count": int(repo["runs_count"]), "workflow_runs": []}))
+            return 0
+        print(json.dumps({"total_count": len(runs) + int(repo.get("runs_extra") or 0), "workflow_runs": runs[:100]}))
         return 0
     print(f"fake gh: unexpected: {' '.join(args)}", file=sys.stderr)
     log("gh unexpected " + " ".join(args))
@@ -584,15 +602,17 @@ def ctl(args):
                                                         "creator": a[4] if len(a) > 4 else st["viewer"],
                                                         "created": "2026-12-02T00:01:%02dZ" % st["posted"]})
         elif cmd == "run":                     # run <slug> <sha> <workflow file> <status> [conclusion]
+            st["run_ids"] = st.get("run_ids", 500) + 1   # a later run of a workflow is a newer one: its number too
             st["runs"].setdefault(f"{a[0]}@{a[1]}", []).append(
-                {"name": a[2].replace(".yml", ""), "path": f".github/workflows/{a[2]}", "event": "pull_request",
-                 "status": a[3], "conclusion": a[4] if len(a) > 4 else None, "run_number": 1, "run_attempt": 1,
-                 "created_at": "2026-12-02T00:00:00Z"})
+                {"id": st["run_ids"], "name": a[2].replace(".yml", ""), "path": f".github/workflows/{a[2]}",
+                 "event": "pull_request", "head_sha": a[1], "status": a[3], "conclusion": a[4] if len(a) > 4 else None,
+                 "run_number": st["run_ids"], "run_attempt": 1, "created_at": "2026-12-02T00:00:00Z",
+                 "updated_at": "2026-12-02T00:00:00Z"})
         elif cmd == "reveal":                  # reveal: every posted status reads now (GitHub caught up)
             for rows in st["statuses"].values():
                 for r in rows:
                     r.pop("hidden", None)
-        elif cmd == "set":                     # set <slug> <switch> <value|"">: errors, has_next, total_extra, moved_ref, stale, index_lag
+        elif cmd == "set":                     # set <slug> <switch> <value|"">: errors, has_next, total_extra, moved_ref, stale, index_lag, runs_count, runs_extra, runs_fail
             if a[2]:
                 st["repos"][a[0]][a[1]] = a[2]
             else:
