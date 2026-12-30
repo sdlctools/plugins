@@ -774,6 +774,7 @@ cmd_run() {
   # Whether its conversation goes on, and how, is the app's to say (JSW-177: the run's go_on, {from, how, refused}, null while
   # it is under way), never judged here.
   how=$(jq -r '.go_on.how // empty' <<<"$prev"); refused=$(jq -r '.go_on.refused // empty' <<<"$prev")
+  refused=${refused//start a fresh run/start a fresh run (--fresh)}  # the app's words for this very verb: its flag named
 
   if [ "$mode" = revise ]; then
     [ "$prev" != null ] || die "$EX_REFUSED" "$key has no $kind run to revise: run it without --revise"

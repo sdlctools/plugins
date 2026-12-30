@@ -46,7 +46,8 @@
 # under way, and when all finished. `go_on` (JSW-177): how the run goes on, `{from, how, refused}`, null while it is under way:
 # `from` the run whose conversation goes on (null: none has one), `how` `resume` (it stopped on the usage limit), `continue`
 # (it stopped short, or what was asked after it never started), `changes` (it finished) or `start` (no conversation), `refused`
-# why it can't now, "" when it can. The app alone judges that (its core/go_on.py): jsw repeats its words.
+# why it can't now, "" when it can. The app alone judges that (its core/go_on.py): jsw repeats its words, and where they say
+# `start a fresh run`, which an executor's or a reviewer's do when a new one is the way, `run executor|reviewer` names `--fresh`.
 # `run-cancel` (JSW-177) is `run cancel RUN`: the run's project read from its detail, then its cancel route, recorded under the
 # caller's name; who may is the app's rule by the run's kind (403, its reason), and a run that has ended is a 400 that says
 # what it is. The answer is the run, `finished` null while its process still ends.

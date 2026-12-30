@@ -761,6 +761,12 @@ run run executor JSW-1; rc "one the app refuses, no flag -> 5" 5 $?
 eq "the refusal is the app's" "jsw: run 10 is still stopping: try again in a few seconds" "$(cat "$ERR")"
 run run executor JSW-1 --revise --note "$TMP/note"; rc "and with --revise -> 5" 5 $?
 eq "the same words" "jsw: run 10 is still stopping: try again in a few seconds" "$(cat "$ERR")"
+stub config '{"run10": {"go_on": {"from": 10, "how": "continue", "refused": "Claude Code has deleted the conversation of run 10 from the disk: start a fresh run"}}}'
+run run executor JSW-1; rc "one whose conversation is deleted, no flag -> 5" 5 $?
+eq "it names the flag that does it" "jsw: Claude Code has deleted the conversation of run 10 from the disk: start a fresh run (--fresh)" "$(cat "$ERR")"
+run run executor JSW-1 --revise --note "$TMP/note"; rc "and with --revise -> 5" 5 $?
+has "the flag too" "start a fresh run (--fresh)" "$(cat "$ERR")"
+run run executor JSW-1 --fresh; rc "which does it -> 0" 0 $?
 stub config '{"run10": {"status": "cancelled", "go_on": {"from": null, "how": "start", "refused": ""}}}'
 run run executor JSW-1 --revise --note "$TMP/note"; rc "--revise with no conversation anywhere -> 5" 5 $?
 has "it is run anew" "ended before it had a conversation, and none before it had one: run it without --revise" "$(cat "$ERR")"
