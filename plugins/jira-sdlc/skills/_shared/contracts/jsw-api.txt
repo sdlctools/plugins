@@ -53,7 +53,9 @@
 # what it is. The answer is the run, `finished` null while its process still ends.
 # `run-resume` (JSW-65, JSW-177) is `run resume RUN`, the way on for any run that stopped: `now` always sent, `note` (a text) and
 # `anyway` only when given; answered 201 with the run that goes on, `revises` the one it goes on from; 400 with the rule's
-# reason. Its first two lines are what `run executor|reviewer KEY` reads before it starts anything: the latest run's `go_on`.
+# reason. `ended_long_ago`, on the run it is given: null, or, when the conversation that goes on ended more than a day ago,
+# `{ended, days, issue_done, request_failed}` (its issue's key when that is Done, its backlog request's id when that had failed):
+# jsw says it on stderr and asks nothing; an app without the key says nothing. Its first two lines are what `run executor|reviewer KEY` reads before it starts anything: the latest run's `go_on`.
 # `relink` (JSW-128) is `run relink RUN`: the run's project read from its detail, then the relink route (the plan
 # scope), answered with the run as `run show` has it, its record read from the world again (an assigner's issue_keys
 # from Jira, an executor's or a reviewer's prs and pr_url from GitHub), and `relinked`: what it read and what moved.
@@ -171,7 +173,7 @@ exit=0
 GET /api/v1/issues/<KEY>/work/
 reads .runs.executor[0].go_on.how .runs.executor[0].go_on.refused
 GET /api/v1/runs/<id>/
-reads .project
+reads .project .ended_long_ago
 POST /api/v1/projects/<slug>/runs/<id>/resume/
 sends .now .note .anyway
 reads .id .status .revises

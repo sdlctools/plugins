@@ -59,6 +59,10 @@ RUNS = {
     # JSW-177: one somebody cancelled; 14 another issue's, 15 an assigner's, 16 a Stack tab step's: not this session's to cancel.
     13: {"id": 13, "kind": "executor", "status": "cancelled", "outcome": "", "project": "p", "issue_key": "JSW-1"},
     14: {"id": 14, "kind": "executor", "status": "running", "project": "p", "issue_key": "JSW-9"},
+    15: {"id": 15, "kind": "executor", "status": "cancelled", "outcome": "", "project": "p", "issue_key": "JSW-1",
+         "ended_long_ago": {"ended": "2026-11-20T09:30:12.123456Z", "days": 40, "issue_done": "JSW-1", "request_failed": None}},
+    16: {"id": 16, "kind": "assigner", "status": "cancelled", "outcome": "", "project": "p", "issue_key": "",
+         "ended_long_ago": {"ended": "2026-12-28T09:30:12Z", "days": 1, "issue_done": "", "request_failed": 12}},
 }
 # JSW-111: manager-1's own runs (agent/runs/), as CONFIG["mine"] lists them.
 for _i, _s in ((30, "running"), (31, "queued"), (32, "running"), (33, "queued"), (34, "done"), (35, "queued")):
@@ -328,6 +332,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send(409, {"error": "run 12's resume (run 22) is already queued for the reset; --now resumes now"})
             return self.send(201, {"id": 22, "kind": "agent", "status": "queued", "revises": 12, "not_before": None,
                                    "limit_resume": True, "sent": body})
+        if (mm := re.fullmatch(r"/api/v1/projects/p/runs/(15|16)/resume/", p)) and m == "POST":  # ended long ago
+            return self.send(201, {**RUNS[int(mm[1])], "id": int(mm[1]) + 10, "status": "queued", "revises": int(mm[1])})
         if p == "/api/v1/projects/p/runs/13/resume/" and m == "POST":  # JSW-177
             return self.send(201, {"id": 23, "kind": "executor", "status": "queued", "revises": 13, "sent": body})
         if p == "/api/v1/projects/p/runs/10/resume/" and m == "POST":
@@ -809,6 +815,12 @@ printf 'from stdin\n' | J run resume 13 --note - >"$OUT" 2>"$ERR"; rc "--note - 
 eq "is the note" '"from stdin"' "$(last .body.note)"
 run run resume 10; rc "of a run that finished -> 5" 5 $?
 has "the refusal is the app's" "run 10 finished its work: say what to change" "$(cat "$ERR")"
+eq "of a recent one nothing more is said" "" "$(run run resume 13; cat "$ERR")"
+run run resume 15; rc "one that ended 40 days ago goes on, unasked -> 0" 0 $?
+eq "and stderr says so" "jsw: it goes on with a conversation that ended 2026-11-20 09:30 UTC, 40 days ago; its issue JSW-1 is Done" "$(cat "$ERR")"
+eq "the answer is as ever" 25 "$(jq .id "$OUT")"
+run run resume 16; rc "a plan whose request had failed -> 0" 0 $?
+eq "that too" "jsw: it goes on with a conversation that ended 2026-12-28 09:30 UTC, 1 day ago; its backlog request 12 had failed, and comes back with its items" "$(cat "$ERR")"
 run run resume 13 --note; rc "--note without a file -> 2" 2 $?
 run run resume 13 --note "$TMP/no-such-note"; rc "a note file that isn't there -> 2" 2 $?
 # JSW-177: run cancel RUN, through the run's own project; the app says who may.

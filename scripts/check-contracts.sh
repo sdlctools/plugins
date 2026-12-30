@@ -429,7 +429,8 @@ run_resume_reads() {
   local f="$P/jsw.sh"
   grep -qF "how=\$(jq -r '.go_on.how // empty' <<<\"\$prev\"); refused=\$(jq -r '.go_on.refused // empty' <<<\"\$prev\")" "$f" \
     && printf '%s\n' 'GET /api/v1/issues/<KEY>/work/' 'reads .runs.executor[0].go_on.how .runs.executor[0].go_on.refused'
-  grep -qF 'resume) cmd_run_resume "$@"; return ;;' "$f" && printf '%s\n' 'GET /api/v1/runs/<id>/' 'reads .project'
+  grep -qF 'resume) cmd_run_resume "$@"; return ;;' "$f" && grep -qF "old=\$(jq -c '.ended_long_ago // empty' \"\$RESP_FILE\")" "$f" \
+    && printf '%s\n' 'GET /api/v1/runs/<id>/' 'reads .project .ended_long_ago'
   grep -qF '_call POST "/api/v1/projects/$(_enc "$slug")/runs/$id/resume/" "$(printf' "$f" && echo 'POST /api/v1/projects/<slug>/runs/<id>/resume/'
   grep -qF '{now: $n} + (if . == "" then {} else {note: .} end) + (if $a then {anyway: true} else {} end)' "$f" \
     && printf '%s\n' 'sends .now .note .anyway' 'reads .id .status .revises'

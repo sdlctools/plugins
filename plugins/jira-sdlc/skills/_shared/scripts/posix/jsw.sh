@@ -122,7 +122,9 @@ usage: jsw.sh [--url URL] <command>
                                         or with --now at once, the user's word that the window is
                                         open (every run waiting for it goes too). --anyway: also
                                         with little room left. One that finished is asked for
-                                        changes: --revise, above
+                                        changes: --revise, above. Of one that ended more than a day
+                                        ago it says so on stderr, and that its issue is Done or its
+                                        request had failed, and goes on
   runs cost RUN…                        each run's own cost and its share of the usage window
   wait (RUN… | --mine) [--until ask|end|change] [--timeout D] [--after N]
                                         block until one of the runs changes (default), asks or
@@ -1780,7 +1782,7 @@ cmd_run_cancel() {
 # reset without --now (refused when its resume is queued already); --now resumes at once, recorded as the user's
 # word that the usage window is open, under who this session is.
 cmd_run_resume() {
-  local id="" now=false slug note_file="" note="" anyway=false
+  local id="" now=false slug note_file="" note="" anyway=false old
   while [ $# -gt 0 ]; do
     case "$1" in
       --now) now=true; shift ;;
@@ -1796,8 +1798,13 @@ cmd_run_resume() {
   _call GET "/api/v1/runs/$id/"
   slug=$(jq -r '.project // empty' "$RESP_FILE")
   [ -n "$slug" ] || die "$EX_ERR" "run $id: the app didn't say its project"
+  old=$(jq -c '.ended_long_ago // empty' "$RESP_FILE")
   _call POST "/api/v1/projects/$(_enc "$slug")/runs/$id/resume/" "$(printf '%s' "$note" | jst_json_text | jq -c --argjson n "$now" --argjson a "$anyway" '
     {now: $n} + (if . == "" then {} else {note: .} end) + (if $a then {anyway: true} else {} end)')"
+  # What the page asks a person about once, only said here: whoever types the verb has decided.
+  [ -z "$old" ] || jq -r '"jsw: it goes on with a conversation that ended \(.ended[0:16] | sub("T"; " ")) UTC, \(.days) \(if .days == 1 then "day" else "days" end) ago"
+    + (if .issue_done == "" then "" else "; its issue \(.issue_done) is Done" end)
+    + (if .request_failed == null then "" else "; its backlog request \(.request_failed) had failed, and comes back with its items" end)' <<<"$old" >&2
   _out
 }
 

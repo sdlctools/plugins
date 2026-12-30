@@ -1105,7 +1105,9 @@ jsw [--url URL] <command>
   limit), `continue` (it stopped short), `changes` (it finished: `--revise`) or `start` (no conversation to go on
   with), `from` the run whose conversation goes on (an earlier one, when this run never started), `refused` why it
   can't now. `run resume RUN` goes on with the first two, in the same session, worktree and branch: it is told how it
-  stopped, who cancelled it, which subagents were cut off with it, and your `--note`, if any. `run cancel RUN` stops a
+  stopped, who cancelled it, which subagents were cut off with it, and your `--note`, if any. Of a conversation that ended
+  more than a day ago it says so on stderr (`ended_long_ago`: when, that its issue is Done, that its backlog request had
+  failed) and goes on; the page asks a person once there. `run cancel RUN` stops a
   queued or running run under your name and keeps its session. Its process ends within seconds (`finished` is null
   until then, and nothing goes on there before); a command it had detached, a server for example, lives on.
 
