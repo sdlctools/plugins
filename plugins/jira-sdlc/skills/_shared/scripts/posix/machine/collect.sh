@@ -357,6 +357,7 @@ mc_repo() {
   if ! printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1; then
     mc_fail "GitHub: $slug: $(mc_err)${rc:+ (gh exit $rc)}"; return
   fi
+  # raw input: branch names, one to a line, each far under 4,095 bytes.
   out=$(printf '%s' "$out" | jq -c --argjson refs "$(printf '%s\n' "$refs" | jq -Rsc 'split("\n") | map(select(length > 0))')" "$MC_GQL_JQ")
   if [ "$(printf '%s' "$out" | jq -r .ok)" != true ]; then mc_fail "GitHub: $slug $(printf '%s' "$out" | jq -r .reason)"; return; fi
   # The query's refs against the fetch: a ref that moved between the two reads is unknown (read again).
@@ -567,6 +568,7 @@ EOF
   if [ -n "$sb" ]; then sbt=$(printf '%s' "$out" | jq -r --arg b "$sb" '.refs[$b].oid // ""'); else sbt=""; fi
   if [ -n "$sbt" ]; then
     qf=$(git -C "$dir" ls-tree --name-only "$sbt" -- docs/qa/ 2>/dev/null) || { mc_fail "the QA plans on $sb can't be listed: read again"; return; }
+    # raw input: issue keys, one to a line.
     qplans=$(printf '%s\n' "$qf" | sed -n 's#^docs/qa/\([A-Za-z][A-Za-z0-9]*-[0-9][0-9]*\)\.md$#\1#p' | jq -Rsc 'split("\n") | map(select(length > 0))')
     qat=$sbt
     qst=$(printf '%s' "$out" | jq -c --arg b "$sb" '.refs[$b].qa // null')
@@ -706,6 +708,7 @@ EOF
   # read here is checked: one that fails makes the read incomplete (local.ok false: unknown), never "no ledger", "no
   # worktree" or "no lease" (JSW-89).
   msg=$(mc_record "refs/jsw/posted/${MC_STORY:-$1}") || { [ -n "$lerr" ] || lerr="the ledger of the statuses this machine posted can't be read"; msg=""; }
+  # raw input: a commit's id, a check's name, an id and a time to a line.
   printf '%s\n' "$msg" | sed -n 's/^posted=//p' | jq -Rsc 'split("\n") | map(select(length > 0) | split(" ") | {sha: .[0], context: .[1], id: .[2], created: .[3]})' \
     > "$MC_DIR/posted.json"
   # The landing lock (machine/lock.sh) as the root's one fetch brought it (--prune: a released lock is gone here too): the
@@ -720,6 +723,7 @@ EOF
   case "$lstart" in ''|*[!0-9]*) lstart="" ;; esac
   if [ -n "$lhold" ] && [ -n "$lstart" ] && [ "$(( $(mlock_now) - lstart ))" -gt "$(qa_hold_ttl)" ]; then lexp=true; fi
   # The record of a story's QA rounds (machine/qa.sh): each plan's result on the heads it ran on, and each round's start.
+  # raw input: commit ids, issue keys and numbers, a result or a round to a line.
   printf '%s\n' "$qmsg" | jq -Rsc 'split("\n") | map(select(length > 0) | split(" ")) as $l
     | {results: [$l[] | select(.[0] | startswith("result=")) | {heads: (.[0] | ltrimstr("result=")), plan: .[1], result: .[2], run: .[3]}],
        rounds: [$l[] | select(.[0] | startswith("round=")) | {heads: (.[0] | ltrimstr("round=")), round: (.[1] | tonumber? // 0),
@@ -728,8 +732,10 @@ EOF
   # a feature merges, is brought to origin's tip before the next round, JSW-117), from the same one listing.
   local wtl wth
   if wtl=$(git -C "$ROOT" worktree list --porcelain 2>/dev/null); then
+    # raw input: a branch and its worktree's path (its commit, below) to a line, under 4,095 bytes.
     wt=$(printf '%s\n' "$wtl" | awk '/^worktree / { w = substr($0, 10) } /^branch refs\/heads\// { b = substr($0, 19); print b "\t" w }' \
          | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries')
+    # raw input: as above.
     wth=$(printf '%s\n' "$wtl" | awk '/^worktree / { h = "" } /^HEAD / { h = $2 } /^branch refs\/heads\// { print substr($0, 19) "\t" h }' \
          | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries')
   else lerr="${lerr:-the worktrees cannot be listed}"; wt="{}"; wth="{}"; fi

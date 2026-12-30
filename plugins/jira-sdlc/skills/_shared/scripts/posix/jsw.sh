@@ -55,6 +55,7 @@
 # A change to a contract's output is a change to both members (this plugin and jira-sdlc-web), made in one issue, with its file.
 
 set -u
+. "$(dirname "${BASH_SOURCE[0]}")/_jst_text.sh"   # jst_json_text: a person's text into JSON, undamaged
 
 EX_OK=0; EX_ERR=1; EX_USAGE=2; EX_AUTH=3; EX_NOTFOUND=4; EX_REFUSED=5; EX_UNREACHABLE=6; EX_VERSION=7
 EX_DENIED=8; EX_ENDED=9   # a sign-in request's (login --wait)
@@ -1029,7 +1030,7 @@ cmd_ask() {
   [ "${1-}" = answer ] || usage; shift
   [ $# -ge 1 ] || usage
   local id="$1"; shift; _int ASK "$id"
-  local recommended=0 options=() run slug ask answers n relayed=0 decide="" note="" kind
+  local recommended=0 options=() o run slug ask answers n relayed=0 decide="" note="" kind
   while [ $# -gt 0 ]; do
     case "$1" in
       --option)      [ $# -ge 2 ] || usage; options+=("$2"); [ $# -ge 2 ] || usage; shift 2 ;;
@@ -1077,7 +1078,7 @@ cmd_ask() {
     n=$(jq -r '.questions | length' <<<"$ask")
     [ ${#options[@]} -eq "$n" ] || die "$EX_USAGE" "ask $id has $n question(s): give one --option for each, in order"
     # An option matches its label exactly, or without its " (Recommended)" tag, ignoring case.
-    answers=$(printf '%s\n' "${options[@]}" | jq -R . | jq -sc --argjson ask "$ask" '
+    answers=$(for o in "${options[@]}"; do printf '%s' "$o" | jst_json_text; done | jq -sc --argjson ask "$ask" '
       def norm: ascii_downcase | sub(" *\\(recommended\\) *$"; "");
       [range(0; length) as $i | $ask.questions[$i] as $q | .[$i] as $o
        | {id: $q.id, pick: [first($q.options[] | .label
@@ -1574,9 +1575,8 @@ cmd_lead() {
         given=1; shift 2
       done
       [ -n "$(printf '%s' "$brief" | tr -d '[:space:]')" ] || die "$EX_USAGE" "lead handover needs the brief: --body-file F (- for stdin) or --text T"
-      # As a file: as an argument, a brief over 131,072 bytes would fail here, before the app can say its size; and
-      # jq 1.6's raw input (-R) damages a multi-byte letter that falls across 4,095 bytes of a line.
-      _call PUT /api/v1/agent/lead/handover/ "$(jq -nc --rawfile t <(printf '%s' "$brief") '{text: $t}')"
+      # Never as an argument: a brief over 131,072 bytes would fail here, before the app can say its size.
+      _call PUT /api/v1/agent/lead/handover/ "$(printf '%s' "$brief" | jst_json_text | jq -c '{text: .}')"
       _out ;;
     thread) _lead_thread "$@" ;;
     brief)
@@ -1812,7 +1812,7 @@ cmd_job() {
         [ "$has_args" = 0 ] || body=$(jq -c --arg a "$jargs" '. + {args: $a}' <<<"$body")
       else
         [ "$pfile" = "-" ] || [ -f "$pfile" ] || die "$EX_USAGE" "file not found: $pfile"
-        body=$(_read_file "$pfile" | jq -Rsc '{prompt: .}') || exit $?
+        body=$(_read_file "$pfile" | jst_json_text | jq -c '{prompt: .}') || exit $?
       fi
       body=$(jq -c --arg t "$title" --arg d "$drive" --arg c "$PWD" \
         '. + (if $t == "" then {} else {title: $t} end) + (if $d == "" then {} else {drive: $d} end)
@@ -1884,7 +1884,7 @@ cmd_job() {
       case $# in 1) id=""; file="$1" ;; 2) id="$1"; file="$2" ;; *) usage ;; esac
       id=$(_job_id "$id") || exit $?
       if [ "$file" = "-" ]; then  # JSW-101: the text alone, kept by the app (a notes-only manager writes no file)
-        _call POST "/api/v1/jobs/$id/report/" "$(jq -Rs '{text: .}')"
+        _call POST "/api/v1/jobs/$id/report/" "$(jst_json_text | jq -c '{text: .}')"
       else
         [ -f "$file" ] || die "$EX_USAGE" "file not found: $file"
         path=$(cd "$(dirname "$file")" && printf '%s/%s' "$(pwd -P)" "$(basename "$file")")

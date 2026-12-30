@@ -430,6 +430,15 @@ bash plugins/jira-sdlc/skills/_shared/scripts/posix/jsw.test.sh
 # pwsh). Run it after touching _jst_body, a comment verb or a file name in a skill. CI's contracts job runs it.
 bash scripts/check-own-files.sh [--ports]
 
+# a person's text arrives undamaged (backlog item 1088): jq's raw input (-R, alone or among other letters) damages a letter
+# of more than one byte that falls across 4,095 bytes of a line, so every text a person or an agent wrote goes through
+# jst_json_text (_jst_text.sh), and a new raw input in any script fails this, unless a comment there says why what it
+# reads is safe ("raw input: <reason>": ids, names, short machine lines); what it can't see, raw_input.py says. Then the helper and jira.sh's descriptions and
+# comments across the edge, with a fake curl; jsw.sh's texts are in jsw.test.sh. --old reads as before the helper: it
+# must fail. A few seconds. Run it after touching _jst_text.sh, a text jira.sh or jsw.sh sends, or a jq call. CI's
+# contracts job runs it.
+bash scripts/check-person-text.sh [--old]
+
 # manifests are well-formed JSON (fallback if the claude CLI is unavailable)
 python3 -m json.tool .claude-plugin/marketplace.json > /dev/null
 python3 -m json.tool plugins/jira-sdlc/.claude-plugin/plugin.json > /dev/null
@@ -538,7 +547,8 @@ config reader (JSW-37): plain keys local over team, and the credential group fro
 one source, the project's own `.jst/` or a credential profile. No script parses
 an env file itself; `check-credentials.sh --ports` covers the pair. A third, `posix/_jst_body.sh` /
 `win/_jst_body.ps1`, is how `jira` and `gh` refuse a body file an older run left
-(`check-own-files.sh --ports`). `statuscheck`'s `platform`
+(`check-own-files.sh --ports`). `posix/_jst_text.sh`, a person's text into JSON through jq, needs no twin: the
+win/ ports have no jq. `statuscheck`'s `platform`
 row then *confirms* the OS and the Windows runtime/ports, and honors
 `STATUSCHECK_FORCE_OS` so the Windows branch is testable on Linux. Re-verify parity after any change — pwsh 7 runs on Linux, so
 diff each port against its bash twin with the OS forced:

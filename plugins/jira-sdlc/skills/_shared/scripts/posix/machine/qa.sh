@@ -231,7 +231,7 @@ v_record_finding() {
   [ -n "$key" ] || fail "no key: the root isn't on an issue branch here, so name the story (record finding <STORY>)"
   rec_run || REC_RUN=""
   qa_line "$OPT_TEXT" "--text"; text=${QL#Finding: }
-  [ "$(printf '%s' "$text" | jq -Rr 'length')" -le 240 ] || fail "--text is one line of at most 240 characters: the details go in the run's report"
+  [ "$(jq -nr --arg t "$text" '$t | length')" -le 240 ] || fail "--text is one line of at most 240 characters: the details go in the run's report"
   qa_read "$key"
   [ "$(qs .state)" != merged ] || fail "$QK has landed: a fix is a new issue now (stories-spec.md §9)"
   first="Finding: $text"

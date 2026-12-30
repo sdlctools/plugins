@@ -265,11 +265,11 @@ Keep these for the whole conversation; they are why the app can trust what it re
 **The watch** (the rule above), run with Bash's `run_in_background`:
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" wait --mine --timeout 9m --after <after>; echo "exit=$?"
+bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" wait --mine --timeout 9m; echo "exit=$?"
 ```
 
-The first time, leave out `--after <after>`; every time after, put the `after` the last
-wait printed. On its notice: `woke` `timeout` (nothing happened in 9 minutes) → start it
+So the first time; every time after, add `--after N` to the wait (before the `;`), N the `after`
+the last wait printed. On its notice: `woke` `timeout` (nothing happened in 9 minutes) → start it
 again at once with that `after`, and say nothing to the user. Anything else: read
 `woke`, `run` (or `landing`, a landing's wake) and `event`, tell the user, act if it needs you (not before they answered your first report: step 3), then start it again with
 the `after` it printed. `woke` `notice` is about a run that goes on: `run.over_time` (it works
