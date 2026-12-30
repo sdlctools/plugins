@@ -2,9 +2,10 @@
 # check-person-text.sh — a person's text arrives undamaged (backlog item 1088: jq's raw input, -R, turns a letter of more
 # than one byte that falls across 4,095 bytes of a line into U+FFFD, exit 0; _jst_text.sh says more).
 #
-#   1. No script reads with jq's raw input, in any spelling (-R, -Rs, -sR, -nRr, --raw-input), unless a comment there says
-#      why what it reads is safe: "raw input: <reason>" (scripts/lib/raw_input.py). First the finder itself: each spelling
-#      put into a copy of a script is found.
+#   1. No script reads with jq's raw input (-R, -Rs, -sR, -nRr, --raw-input), wherever and however quoted it stands on the
+#      command, unless a comment there says why what it reads is safe: "raw input: <reason>" (scripts/lib/raw_input.py,
+#      which says what it can't see: an option from a variable, jq under another name). First the finder itself: each
+#      spelling put into a copy of a script is found.
 #   2. The helper, jst_json_text: a two-byte and a three-byte letter across each edge, from a file and from a pipe, and a
 #      text larger than one argument may be.
 #   3. jira.sh, with a fake curl: a description (create and edit) and a comment arrive byte for byte.
@@ -46,12 +47,35 @@ done <<'EOF'
 body=$(printf '%s' "$t" | @ -Rsc '{prompt: .}') || exit 1
 _call POST /x "$(@ -Rs '{text: .}')"
 x="$(printf '%s' "$(cat "$f")" | /usr/bin/@ 'a |\n  b' -Rs)"
+@ . 2>&1 -R
+@ . >&2 -R
+@ . &>"$f" -R
+@ . >|"$f" -R
+@ . <"$f" -R
+@<"$f" -R .
+@ -n --rawfile t <(cat "$f") '$t' -R
+"@" -R .
+'@' -R .
+\@ -R .
+"/usr/bin/@" -R .
+@ $'-R' .
+@ $'\x2dR' .
+@ --arg x `date` -R .
+x=`cat "$f" | @ -R .`
+bash -c '@ -R . f'
 EOF
 [ "$FAIL" = 0 ] && ok "each of $n spellings, put into jira.sh, is found"
 cat > "$LAB/fine.sh" <<'EOF'
 jq -r .key <<<"$x" | grep -R x .
 jq -n --arg R "$x" '$R' ; ls -R
 jq '. - R' "$f"
+jq . "$f" & grep -R x .
+jq . "$f" 2>&1 | grep -R x .
+jq . "$f" || ls -R
+x=`jq . "$f"`; ls -R
+x=`jq . "$f" `; grep -R "$x" .
+(jq . <(cat "$f")) ; ls -R
+echo "it needs jq" ; ls -R
 # jq -R damages a letter
 # The heads are commit ids. raw input: ids only
 printf '%s\n' "$ids" | sed 's/a/b/' \

@@ -430,10 +430,10 @@ bash plugins/jira-sdlc/skills/_shared/scripts/posix/jsw.test.sh
 # pwsh). Run it after touching _jst_body, a comment verb or a file name in a skill. CI's contracts job runs it.
 bash scripts/check-own-files.sh [--ports]
 
-# a person's text arrives undamaged (backlog item 1088): jq's raw input (-R, in any spelling) damages a letter of more
-# than one byte that falls across 4,095 bytes of a line, so every text a person or an agent wrote goes through
+# a person's text arrives undamaged (backlog item 1088): jq's raw input (-R, alone or among other letters) damages a letter
+# of more than one byte that falls across 4,095 bytes of a line, so every text a person or an agent wrote goes through
 # jst_json_text (_jst_text.sh), and a new raw input in any script fails this, unless a comment there says why what it
-# reads is safe ("raw input: <reason>": ids, names, short machine lines). Then the helper and jira.sh's descriptions and
+# reads is safe ("raw input: <reason>": ids, names, short machine lines); what it can't see, raw_input.py says. Then the helper and jira.sh's descriptions and
 # comments across the edge, with a fake curl; jsw.sh's texts are in jsw.test.sh. --old reads as before the helper: it
 # must fail. A few seconds. Run it after touching _jst_text.sh, a text jira.sh or jsw.sh sends, or a jq call. CI's
 # contracts job runs it.
