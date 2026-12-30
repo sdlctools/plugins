@@ -38,6 +38,7 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/_jst_root.sh"   # jst_root: the project root, even from inside a member submodule
 . "$(dirname "${BASH_SOURCE[0]}")/_jst_config.sh" # jst_cfg / jst_cred: the one config + credentials reader
 . "$(dirname "${BASH_SOURCE[0]}")/_jst_body.sh"   # jst_old_body: a body file an older run left
+. "$(dirname "${BASH_SOURCE[0]}")/_jst_text.sh"   # jst_json_text: a person's text into JSON, undamaged
 
 EX_OK=0; EX_ERR=1; EX_USAGE=2; EX_AUTH=3; EX_NOTFOUND=4
 EX_VALIDATION=5; EX_FORBIDDEN=6; EX_UNEXPECTED=7; EX_NOTRANSITION=8; EX_INCOMPLETE=9
@@ -136,8 +137,10 @@ _ready() {
 
 # Plain-text FILE → a bare ADF "doc" object on stdout (one paragraph per non-blank line).
 _text_to_adf_doc() {
-  jq -Rs '{type:"doc",version:1,content:[splits("\n")|select(length>0)
-          |{type:"paragraph",content:[{type:"text",text:.}]}]}' "$1"
+  local text
+  text=$(jst_json_text "$1") || return
+  jq '{type:"doc",version:1,content:[splits("\n")|select(length>0)
+       |{type:"paragraph",content:[{type:"text",text:.}]}]}' <<<"$text"
 }
 
 # email → accountId (stdout). '@me' short-circuits to the caller's own id.

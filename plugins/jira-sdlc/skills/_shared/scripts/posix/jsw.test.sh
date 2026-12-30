@@ -1252,8 +1252,26 @@ eq "it sends the file's absolute path and its text, byte for byte" "[\"$(cd "$TM
 run job report 5 "$TMP/nope.md"; rc "a report that isn't there -> 2" 2 $?
 printf "# Review\n'quoted' \$HOME\n" > "$TMP/report.md"
 (J job report 5 - <"$TMP/report.md" >"$OUT" 2>"$ERR"); rc "job report - (stdin) -> 0" 0 $?
-eq "it sends the text alone, byte for byte (JSW-101)" "$(jq -c '{text: .}' -Rs <"$TMP/report.md")" "$(last -c .body)"
+eq "it sends the text alone, byte for byte (JSW-101)" "$(python3 -c 'import json, sys; print(json.dumps({"text": open(sys.argv[1]).read()}, separators=(",", ":")))' "$TMP/report.md")" "$(last -c .body)"
 (J job plan 5 --propose - <"$TMP/plan.json" >"$OUT" 2>"$ERR"); rc "a plan from stdin -> 0" 0 $?
+# Backlog 1088: a person's text arrives byte for byte (_jst_text.sh; jira.sh's are check-person-text.sh's): a two-byte and
+# a three-byte letter across byte 4,095 of a line, where jq's raw input damaged it, and a text no argument could carry.
+arrives() { last -j "$1" | cmp -s - "$TMP/person.txt" && echo whole || echo damaged; }
+person_text() {   # <what is in $TMP/person.txt>: each way it is sent
+  run job start --project p --prompt-file "$TMP/person.txt"; eq "a job's prompt arrives whole: $1" whole "$(arrives .body.prompt)"
+  J job start --project p --prompt-file - <"$TMP/person.txt" >"$OUT" 2>"$ERR"; eq "a job's prompt from stdin: $1" whole "$(arrives .body.prompt)"
+  J job report 5 - <"$TMP/person.txt" >"$OUT" 2>"$ERR"; eq "a job's report from stdin: $1" whole "$(arrives .body.text)"
+}
+for c in "1 ש" "1 —" "2 —"; do
+  { head -c $((4095 - ${c% *})) /dev/zero | tr '\0' a; printf '%s, and\n\nשורה שנייה — end\n' "${c#* }"; } > "$TMP/person.txt"
+  person_text "'${c#* }', ${c% *} byte(s) before the edge"
+  printf '%s' "$(cat "$TMP/person.txt")" > "$TMP/person.txt"   # a brief loses its last line's end
+  run lead handover --body-file "$TMP/person.txt"; eq "  the lead's brief" whole "$(arrives .body.text)"
+  run ask answer 7 --option "$(cat "$TMP/person.txt")"; rc "  an answer that is no option -> 5" 5 $?
+  has "  is said as it was given" "\"$(cat "$TMP/person.txt")\"; its options" "$(cat "$ERR")"
+done
+{ head -c 150000 /dev/zero | tr '\0' b; printf ' ש—\n'; } > "$TMP/person.txt"
+person_text "150,000 bytes"
 run job cancel 5; eq "job cancel" "POST /api/v1/jobs/5/cancel/" "$(last -r '.method + " " + .path')"
 run job wipe 5; eq "job wipe (JSW-101)" "POST /api/v1/jobs/5/environment/wipe/" "$(last -r '.method + " " + .path')"
 run job resume 5; rc "job resume -> 0" 0 $?

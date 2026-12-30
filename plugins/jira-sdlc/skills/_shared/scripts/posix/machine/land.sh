@@ -204,6 +204,7 @@ land_shape_json() {   # 0 a lander commit (its JSON), 1 not one, 2 can't tell (l
   local rc
   land_shape "$1" "$2"; rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
+  # raw input: a member's folder, a commit id and a word to a line.
   printf '%s' "$LS_MOVES" | jq -Rsc --arg c "$1" --arg k "$LS_KEY" --arg w "${2:--}" '
     split("\n") | map(select(length > 0) | split("\t"))
     | {sha: $c, key: $k, moves: (map({(.[0]): .[1]}) | add), base: [.[] | select(.[2] == "base") | .[0]], want: $w}'
