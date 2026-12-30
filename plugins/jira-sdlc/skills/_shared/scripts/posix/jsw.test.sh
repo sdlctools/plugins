@@ -1448,12 +1448,16 @@ run wait 11 --until end --after "$FROM" --timeout 2; eq "another run's notice do
 awk '/^\*\*The watch\*\*/{f=1} f&&/^```bash$/{g=1; next} g&&/^```$/{exit} g' "$HERE/../../../lead/SKILL.md" > "$TMP/watch.sh"
 [ -s "$TMP/watch.sh" ] && _c ok "the lead skill has the watch" || _c no "the lead skill has the watch"
 watch() { CLAUDE_PLUGIN_ROOT="$HERE/../../../.." bash "$TMP/watch.sh" >"$OUT" 2>"$ERR"; }
+# What it prints: the wait's JSON, whose `after` the next one starts from, then its exit.
+watched() { printf '%s %s %s' "$(sed '$d' "$OUT" | jq -r .woke)" "$(sed '$d' "$OUT" | jq -r '.after | type')" "$(tail -1 "$OUT")"; }
 stub config '{"mine": [], "pending": []}'
-watch; eq "nothing in flight: the watch ends idle" "idle" "$(sed '$d' "$OUT" | jq -r '.woke')"
-has "and says its exit and after" "exit=0 after=" "$(cat "$OUT")"
+watch; eq "nothing in flight: the watch ends idle, and says its after and its exit" "idle number exit=0" "$(watched)"
 stub config '{"mine": [30], "mine_fail": true}'
-watch; grep -qE "^exit=1 after=[0-9]+$" "$OUT" && _c ok "a failed wait: the watch ends with the after to re-arm from" || _c no "a failed wait: the watch ends with the after to re-arm from ($(tail -1 "$OUT"))"
+watch; eq "a failed wait: the watch ends with the after to re-arm from" "error number exit=1" "$(watched)"
+A=$(sed '$d' "$OUT" | jq -r .after)
 stub config '{"mine_fail": false, "mine": []}'
+sed "s/; echo/ --after $A; echo/" "$TMP/watch.sh" > "$TMP/watch2.sh" && mv "$TMP/watch2.sh" "$TMP/watch.sh"   # as the text says: --after N before the ;
+watch; eq "armed again from it, it runs" "idle number exit=0" "$(watched)"
 
 # 14. landings (JSW-116) ------------------------------------------------------
 # wait --landing KEY|ID: at once when it has ended (whatever --until says), else on its end; --until change on each step.
