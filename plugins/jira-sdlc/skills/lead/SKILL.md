@@ -278,7 +278,10 @@ whether it is quiet, and ask what they want; no answer: let it work, never cance
 time), `run.context_high` (its context nears its limit: a follow-up of it will need a fresh run)
 or `run.context_limit` (it reached it: it is finishing its step and will report). A run whose
 `outcome` is `context_limit` didn't fail: read its report, tell the user what is left, and start
-the next round fresh with that report as its note (`jsw run … --fresh --note F`). A non-zero exit (`woke` `error`: the app restarted, a read
+the next round fresh with that report as its note (`jsw run … --fresh --note F`). **A run that stopped**
+(cancelled, failed, lost, on the usage limit) keeps its conversation: `jsw run show RUN`'s `go_on` says how it goes on
+(`how`) or why it can't (`refused`), and `jsw run resume RUN [--note F]` is the way on; say what happened before you
+offer it. `jsw run cancel RUN` stops one, under your name, when the user asks. A non-zero exit (`woke` `error`: the app restarted, a read
 failed) printed that `after` too: tell the user, and start it again from it once the app
 answers, so nothing that happened meanwhile is missed. `idle`: none of yours is in
 flight or about to be queued; start it with the next run you queue.
