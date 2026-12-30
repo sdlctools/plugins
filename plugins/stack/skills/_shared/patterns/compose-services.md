@@ -54,6 +54,16 @@ network `external` when `up` creates it on the subnet. A separate
 `compose.instance.yml` beside the main one is usual: the main checkout's
 stack keeps its ports and names.
 
+- **A database's healthcheck asks over TCP** (`pg_isready -h 127.0.0.1 -U <user> -d <db>`), never over the
+  socket: the official Postgres image first runs a temporary server on a new volume, for its own setup, which
+  answers on the socket only, then stops it and starts the real one. A check over the socket can fall in
+  between and say healthy, and the next step meets `the database system is shutting down`: rarely, and
+  sooner when two instances are made at once. MySQL's and MariaDB's images do the same
+  (`mysqladmin ping -h 127.0.0.1`, never `localhost`, which is the socket).
+- **`start` never remakes a database that runs.** `docker compose up` makes a container anew for any change of
+  its file, a healthcheck's too, under the services that use it. While it runs, start it with
+  `up -d --wait --no-recreate`; a stopped one takes the change, its volume kept.
+
 ## Seeding
 
 - **Empty + migrate**: the database container starts empty;
