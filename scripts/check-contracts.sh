@@ -374,7 +374,7 @@ landing_reads() {
   grep -qF '"/api/v1/landings/$id/"' "$f" && echo 'GET /api/v1/landings/<id>/'
   grep -qF "jq -r .status \"\$RESP_FILE\")" "$f" && grep -qF 'landing: ., after' "$f" && echo 'reads .id .status .error'
   grep -qF '"/api/v1/issues/$(_enc "$landing")/work/"' "$f" && echo 'GET /api/v1/issues/<KEY>/work/'
-  grep -qF "'.landings[0].id // empty'" "$f" && echo 'reads .landings[0].id'
+  grep -qF "'.landings[0].id // empty'" "$f" && grep -qF '.landings[0] | ' "$f" && grep -qF '(.created //' "$f" && echo 'reads .landings[0].id .landings[0].created'
   grep -qF '_request POST "/api/v1/issues/$(_enc "$1")/merge/"' "$f" && echo 'POST /api/v1/issues/<KEY>/merge/'
   grep -qF "its id is wait --landing's" "$f" && echo 'reads .id'
   grep -qF 'events/?types=landing.queued&after=$cursor' "$f" && grep -qF 'select(.payload.key == $k) | .subject_id' "$f" \

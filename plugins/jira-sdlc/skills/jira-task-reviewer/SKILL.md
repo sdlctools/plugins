@@ -389,7 +389,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" record review
 
 `recorded=` per head and `record=` → done. `missing=` or `unknown=` (a head
 GitHub refused, or didn't answer about; every other head was still tried) →
-running the same command again is safe and is the way on. Any other `error=` →
+running the same command again is safe and is the way on (it never takes back a
+verdict another run recorded meanwhile: it refuses then). Any other `error=` →
 relay it and stop (it refuses a head this worktree hasn't checked out: code
 pushed since your review is code you never read); exit 4 → run it again in a few
 seconds. Then read where

@@ -918,9 +918,10 @@ jsw [--url URL] <command>
                                              GET agent/runs/?live=1&after=N
                                              (JSW-111), read again each round, then the same long-poll;
                                              its landings too (JSW-116)
-  wait --landing KEY|ID [--until end|change] [--timeout D] [--after N]
+  wait --landing KEY|ID [--until end|change] [--timeout D] [--after N] [--queued-after N]
                                              one landing (JSW-116): GET landings/ID/ (a KEY: GET issues/KEY/work/'s
-                                             newest), then the long-poll on its landing.* events
+                                             newest; with --queued-after, one whose landing.queued event is past N,
+                                             waited for), then the long-poll on its landing.* events
   ask answer ASK (--option LABEL… | --recommended) [--relayed]
                                              POST projects/<slug>/runs/<run>/asks/ASK/answer/ {answers, relayed?}
   ask answer ASK (--allow | --deny) [--note TEXT]
@@ -1173,7 +1174,10 @@ jsw [--url URL] <command>
   ended landing has no event left); else on its
   `landing.finished` or `landing.cancelled`; `--until change` also on its
   `landing.started` and each `landing.step`. `--until ask` is refused (`2`): a landing
-  never asks. Its answer is `wait`'s, with the landing in `landing`.
+  never asks. Its answer is `wait`'s, with the landing in `landing`. The newest landing may be
+  an old one, so with a KEY it says on stderr which it is and when it was asked for.
+  `--queued-after N` (with a KEY) takes only a landing queued after event N and waits while
+  there is none, until its timeout: the way to ask after a `merge` that wasn't confirmed.
 
 - **`events --follow`** prints each event as it commits until its `--timeout` (none:
   until stopped); `--limit` caps a page, never a follow. A watch that must end on one
@@ -1386,7 +1390,8 @@ jsw [--url URL] <command>
   nobody answered · `10` the app was asked and didn't answer in time, or broke off: it may
   have done it, or still do (`6` is only nobody there: nothing was asked). `merge` then prints
   the landing queued since it asked, exit 0, or says "asked, not confirmed yet" with the
-  command that shows it, `jsw wait --landing KEY`: look before asking again.
+  command that shows it, `jsw wait --landing KEY --queued-after N` (never the landing from
+  before the question): look before asking again.
   Tests: `jsw.test.sh`, against a stub server.
 
 ### A run's environment

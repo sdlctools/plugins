@@ -143,10 +143,13 @@ usage: jsw.sh [--url URL] <command>
                                         on an issue one of its runs worked); none, and none
                                         about to be queued: "idle" at once. A failure still
                                         prints "woke": "error" with the after to start again from
-  wait --landing KEY|ID [--until end|change] [--timeout D] [--after N]
-                                        a landing (JSW-116; KEY: the issue's latest): "end" on
+  wait --landing KEY|ID [--until end|change] [--timeout D] [--after N] [--queued-after N]
+                                        a landing (JSW-116; KEY: the issue's latest, said with the
+                                        time it was asked for): "end" on
                                         landing.finished or .cancelled, at once if it has ended,
-                                        with its status and error; --until change: each step too
+                                        with its status and error; --until change: each step too.
+                                        --queued-after N (a KEY): only a landing queued after event
+                                        N, waited for while there is none (merge gives the N)
   ask answer ASK (--option LABEL… | --recommended) [--relayed]
                                         answer a question card: one --option per question;
                                         --relayed: the user's own answer, given in chat
@@ -475,7 +478,7 @@ _say_end() {
 # ─── transport: the one curl choke point ────────────────────────────────────
 
 # _request METHOD PATH [BODY] [MAX_SECONDS] — the answer in $RESP_FILE, $HTTP_CODE; a semantic exit code.
-HTTP_CODE=""
+HTTP_CODE="" LATE_SAID=""   # LATE_SAID: that the app gave no answer in time, in words, also where _QUIET keeps it off stderr
 _request() {
   local method=$1 path=$2 body=${3-} max=${4:-60} rc
   local -a c=(curl -sS --max-time "$max" -H "Accept: application/json" -H @"$HDR_FILE"
@@ -492,9 +495,10 @@ _request() {
     0) : ;;
     6|7|28) printf 'jsw: no app answers at %s (curl exit %s): start it (./stack start), or set JSW_URL\n' "$URL" "$rc" >&2
             return "$EX_UNREACHABLE" ;;
-    late)   [ -n "${_QUIET:-}" ] || printf "jsw: the app at %s didn't answer in time (%s s), on %s %s\n" "$URL" "$max" "$method" "$path" >&2
-            return "$EX_LATE" ;;
-    52|56)  [ -n "${_QUIET:-}" ] || printf 'jsw: the app at %s broke off without an answer (curl exit %s), on %s %s\n' "$URL" "$rc" "$method" "$path" >&2
+    late|52|56)
+            if [ "$rc" = late ]; then LATE_SAID="the app at $URL didn't answer in time ($max s), on $method $path"
+            else LATE_SAID="the app at $URL broke off without an answer (curl exit $rc), on $method $path"; fi
+            [ -n "${_QUIET:-}" ] || printf 'jsw: %s\n' "$LATE_SAID" >&2
             return "$EX_LATE" ;;
     *) printf 'jsw: transport error (curl exit %s) on %s %s\n' "$rc" "$method" "$path" >&2; return "$EX_ERR" ;;
   esac
@@ -868,7 +872,9 @@ cmd_runs() {
 # --landing KEY|ID (JSW-116), instead: one landing (a KEY: the issue's latest, from GET issues/KEY/work/), read from
 # GET landings/<id>/. A landing that has ended answers "end" at once, whatever --until says (the default change too:
 # it has no event left to wait for). Else --until end (a landing never asks: no --until ask) on its landing.finished
-# or .cancelled; --until change on any of its events (each landing.step).
+# or .cancelled; --until change on any of its events (each landing.step). An issue's latest landing may be one from long
+# before: a KEY says on stderr which it is and when it was asked for. After `merge` wasn't confirmed, --queued-after N (the
+# newest landing.queued event before the question) takes only one queued since, and waits for it while there is none.
 #
 # A wait that fails once its cursor is taken (the app gone, a failed read) still prints {"woke": "error", after, runs}
 # on stdout, with the failure's exit code and its reason on stderr: `after` is where the next wait starts, so nothing
@@ -876,7 +882,7 @@ cmd_runs() {
 LANDING_END='^landing\.(finished|cancelled)$'
 NOTICE='^(setup_)?run\.(over_time|context_high|context_limit)$'
 cmd_wait() {
-  local until=change timeout=600 after="" runs=() mine=0 landing="" me=null r status deadline left w hit next types
+  local until=change timeout=600 after="" runs=() mine=0 landing="" newer="" me=null r status deadline left w hit next types
   while [ $# -gt 0 ]; do
     case "$1" in
       --until)   until="${2-}"; [ $# -ge 2 ] || usage; shift 2 ;;
@@ -884,10 +890,13 @@ cmd_wait() {
       --after)   after="${2-}"; _int --after "$after"; [ $# -ge 2 ] || usage; shift 2 ;;
       --mine)    mine=1; shift ;;
       --landing) landing="${2-}"; [ $# -ge 2 ] && [ -n "$landing" ] || usage; shift 2 ;;
+      --queued-after) newer="${2-}"; _int --queued-after "$newer"; [ $# -ge 2 ] || usage; shift 2 ;;
       -*) usage ;;
       *) _int RUN "$1"; runs+=("$1"); shift ;;
     esac
   done
+  [ -z "$newer" ] || [ -n "$landing" ] && ! [[ -n "$newer" && "$landing" =~ ^[0-9]+$ ]] \
+    || die "$EX_USAGE" "--queued-after goes with wait --landing KEY: only a landing of the issue queued after that event"
   if [ -n "$landing" ]; then
     [ "$mine" = 0 ] && [ ${#runs[@]} -eq 0 ] \
       || die "$EX_USAGE" "wait: --landing, --mine and RUN… are exclusive (--landing watches one landing)"
@@ -976,16 +985,42 @@ cmd_wait() {
   done
 }
 
-# wait --landing: cmd_wait's until, timeout, after and landing (KEY or ID). One landing, its own events only.
+# _landing_since KEY EVENT DEADLINE — the newest landing of KEY queued after that event, waited for until the deadline: its id
+# in LANDING_ID; 1 when there was none (LANDING_ID empty).
+LANDING_ID=""
+_landing_since() {
+  local cur=$2 left w
+  LANDING_ID=""
+  while :; do
+    left=$(( $3 - $(date +%s) )); [ "$left" -gt 0 ] || left=0
+    w=$(( left < LONGPOLL_S ? left : LONGPOLL_S ))
+    _request GET "/api/v1/events/?types=landing.queued&after=$cur&limit=200&wait=$w" "" $(( w + 30 )) || _wfail $?
+    LANDING_ID=$(jq -r --arg k "$1" '[.results[] | select(.payload.key == $k) | .subject_id] | last // empty' "$RESP_FILE")
+    [ -z "$LANDING_ID" ] || return 0
+    [ "$left" -gt 0 ] || return 1
+    cur=$(jq -r --argjson a "$cur" '[.results[].id] | max // $a' "$RESP_FILE")
+  done
+}
+
+# wait --landing: cmd_wait's until, timeout, after, landing (KEY or ID) and newer (--queued-after). One landing, its own events only.
 _wait_landing() {
   local id status deadline left w hit next q
+  deadline=$(( $(date +%s) + timeout ))
   case "$until" in end|change) : ;; *) die "$EX_USAGE" "wait --landing: --until is end or change (a landing never asks)" ;; esac
   if [[ "$landing" =~ ^[0-9]+$ ]]; then
     id=$landing
+  elif [ -n "$newer" ]; then
+    [ -n "$after" ] || after=$newer
+    if ! _landing_since "$landing" "$newer" "$deadline"; then
+      printf 'jsw: no landing of %s has been queued since you asked (event %s)\n' "$landing" "$newer" >&2
+      _woke timeout; return
+    fi
+    id=$LANDING_ID
   else
     _call GET "/api/v1/issues/$(_enc "$landing")/work/"
     id=$(jq -r '.landings[0].id // empty' "$RESP_FILE")
     [ -n "$id" ] || die "$EX_NOTFOUND" "$landing has no landing (jsw merge $landing queues one)"
+    jq -r --arg k "$landing" '.landings[0] | "jsw: \($k)\u0027s latest landing is \(.id), asked for at \(.created // "a time the app does not say")"' "$RESP_FILE" >&2
   fi
   lids="[$id]"
   q="types=$(_enc "landing.*")&subject=$(_enc "Landing:$id")"
@@ -997,7 +1032,6 @@ _wait_landing() {
   if [ "$status" != queued ] && [ "$status" != running ]; then
     _woke_landing null "$after"; return
   fi
-  deadline=$(( $(date +%s) + timeout ))
   while :; do
     left=$(( deadline - $(date +%s) ))
     [ "$left" -gt 0 ] || { _woke timeout; return; }
@@ -1040,6 +1074,7 @@ _mine() {
     0) : ;;
     "$EX_NOTFOUND") printf 'jsw: the app at %s has no agent/runs/: it is older than wait --mine (JSW-111); update it, or name the runs (wait RUN…)\n' "$URL" >&2
                     return "$rc" ;;
+    "$EX_LATE") printf 'jsw: %s\n' "$LATE_SAID" >&2; return "$rc" ;;
     *) case "$HTTP_CODE" in ""|000) : ;; *) _fail "$rc" ;; esac; return "$rc" ;;
   esac
   MINE_IDS=$(jq -c '[.runs[].id]' "$RESP_FILE"); MINE_ME=$(jq -c '.session.id // null' "$RESP_FILE")
@@ -2019,7 +2054,7 @@ cmd_job_wait() {
 # it), or that it isn't confirmed, exit 10.
 cmd_merge() {
   [ $# -eq 1 ] || usage
-  local rc cursor id asked
+  local rc cursor id asked how
   cursor=$(_QUIET=1 _newest_id "types=landing.queued" 2>/dev/null) || cursor=""
   asked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _QUIET=1 _request POST "/api/v1/issues/$(_enc "$1")/merge/" '{}' "${JSW_MERGE_MAX_S:-60}"; rc=$?
@@ -2031,7 +2066,9 @@ cmd_merge() {
         _out; return
       fi
     fi
-    die "$EX_LATE" "asked, not confirmed yet: the app may still queue it. Look at issue $1 before you ask again: jsw wait --landing $1 (a landing created before $asked isn't this one)"
+    how="jsw wait --landing $1 --queued-after $cursor (it takes only one made since you asked)"
+    [ -n "$cursor" ] || how="jsw wait --landing $1 (it says when the landing it shows was asked for: one from before $asked isn't this one)"
+    die "$EX_LATE" "asked, not confirmed yet: the app may still queue it. Look at issue $1 before you ask again: $how"
   fi
   # No such route (the app's 404 page, not a JSON refusal): merge by policy isn't in this app yet.
   if [ "$rc" = "$EX_NOTFOUND" ] && ! jq -e 'type == "object" and has("error")' "$RESP_FILE" >/dev/null 2>&1; then

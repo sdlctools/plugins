@@ -27,11 +27,14 @@
 # every PR of the set had merged (the read after the last merge, advance): no refusal, state=merged with exit 0, and
 # nothing in it needs a new merge, `state=` after (merged; qa when a Land's refresh
 # asks QA again, with a reason= line after it). error=<reason>: never parsed beyond showing it. What merged before a
-# refusal is listed, and an error= never says nothing was done once something merged. An entry the app doesn't confirm: user-entry.txt's cases.
+# refusal is listed. An error= speaks of its own call alone (JSW-179): what that call merged, or "this call merged nothing";
+# it never says that nothing was done, since a read that failed can't tell what an earlier call merged: the landing, which
+# knows all its calls, says that. An entry the app doesn't confirm: user-entry.txt's cases.
 # Exit 0 done; 1 refused (error=, nothing more merged: the app doesn't confirm the entry, inside an app run, not
 # covered, CI, a lock somebody else holds or a story's QA hold: item 250, the story named), always a real no; 4 unknown (a
 # read wasn't complete, the app couldn't be asked, or no answer came to a merge, a lock or a push, "no answer from GitHub in
-# 30 s (<owner>/<repo>)": the merged= lines say what merged, unanswered= what may have, a new read the rest). Asking again
+# 30 s (<owner>/<repo>)"; a merge is refused only by GitHub's own no, a GraphQL error or an HTTP 4xx, and any other failure of
+# its call is an answer that is missing: the merged= lines say what merged, unanswered= what may have, a new read the rest). Asking again
 # after 4 is safe: the next call reads everything anew, the approval and the entry's confirm included, and pins each merge to
 # the head it read, so what merged isn't merged twice and what moved is refused; the landing does it by itself, with growing
 # pauses (JSW_LANDING_RETRY_S). 2 usage, on stderr.
@@ -83,6 +86,12 @@ entry=13 policy
 key=XX-5
 merged=app acme/app#11 0123456789ab
 error=fetch failed: fatal: injected (acme/parent): acme/app#11 merged, the rest of the set isn't known: run it again
+exit=4
+
+=== merge-unread
+entry=17 user
+key=XX-5
+error=fetch failed: no answer from GitHub in 30 s (acme/parent): this call merged nothing, run it again
 exit=4
 
 === merge-unanswered

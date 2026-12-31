@@ -200,6 +200,14 @@ def gh_main(args):
         print(json.dumps({"id": row["id"], "state": row["state"], "context": row["context"], "description": row["description"],
                           "created_at": row["created"], "creator": {"login": row["creator"]}}))
         return 0
+    m = re.fullmatch(r"repos/([^/]+/[^/]+)/commits/([0-9a-f]{40})/statuses\?per_page=100", args[1] if len(args) > 1 and args[0] == "api" else "")
+    if m:   # every status of a commit, newest first, with its creator (record review's look at what is there, JSW-179)
+        slug, sha = m.groups()
+        log(f"gh {slug} statuses")
+        print(json.dumps([{"id": s.get("id", 0), "context": s["context"], "state": s["state"], "description": s["description"],
+                           "created_at": s.get("created", ""), "creator": {"login": s.get("creator", "bot")}}
+                          for s in reversed(gh_state()["statuses"].get(sha, [])) if not s.get("hidden")]))
+        return 0
     m = re.fullmatch(r"repos/([^/]+/[^/]+)/commits/([0-9a-f]{40})/(status|pulls)", args[1] if len(args) > 1 and args[0] == "api" else "")
     if m:   # a commit's combined status (no machine read uses it), or the PRs it is the merge commit of (land --check)
         slug, sha, what = m.groups()

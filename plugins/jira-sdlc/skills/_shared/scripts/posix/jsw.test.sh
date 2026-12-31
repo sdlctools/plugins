@@ -69,7 +69,8 @@ for _i, _s in ((30, "running"), (31, "queued"), (32, "running"), (33, "queued"),
     RUNS[_i] = {"id": _i, "kind": "executor", "status": _s, "issue_key": "JSW-1", "outcome": "", "asks": []}
 EVENTS = []
 # JSW-116: landings (GET landings/<id>/); 50 has ended, 51 is running. CONFIG["mine_landings"]: manager-1's.
-LANDINGS = {50: {"id": 50, "issue_key": "JSW-1", "status": "failed", "error": "the gate read conflict", "project": "p"},
+LANDINGS = {50: {"id": 50, "issue_key": "JSW-1", "status": "failed", "error": "the gate read conflict", "project": "p",
+                 "created": "2026-12-01T08:00:00Z"},
             51: {"id": 51, "issue_key": "JSW-3", "status": "running", "error": "", "project": "p"}}
 
 def event(type_, subject_type, subject_id, payload, slug="p"):
@@ -236,6 +237,11 @@ class H(BaseHTTPRequestHandler):
             if not token:
                 return self.send(401, {"error": "agent/runs/ lists the calling agent session's own runs, and this call "
                                                 "has no agent token (jsw login --request)"})
+            if CONFIG.get("mine_late"):  # JSW-179: it breaks off, or answers after the caller has left
+                if CONFIG["mine_late"] == "dropped":
+                    return self.close_now()
+                time.sleep(3)
+                return None
             if CONFIG.get("mine_fail"):
                 return self.send(500, "<h1>Server Error</h1>", "text/html")
             after = int(q.get("after", 0))
@@ -1132,9 +1138,27 @@ export JSW_MERGE_MAX_S=1
 stub emit '{"type": "landing.queued", "subject_type": "Landing", "subject_id": 50, "payload": {"key": "JSW-3"}}' >/dev/null
 stub config '{"merge_slow": "silent"}'
 JSW_TOKEN=tok-1 J merge JSW-3 >"$OUT" 2>"$ERR"; rc "merge, no answer in time and no landing since the question -> 10" 10 $?
+stub_newest() { curl -s "$BASE/api/v1/events/?types=$1&limit=500" | jq -r '[.results[].id] | max'; }
 has "it says asked, not confirmed yet, and where to look" "asked, not confirmed yet: the app may still queue it. Look at issue JSW-3" "$(cat "$ERR")"
-has "…with the command that shows it" "jsw wait --landing JSW-3" "$(cat "$ERR")"
-eq "…never that no app answers, never queued, nothing on stdout" "0:0:" "$(grep -c 'no app answers' "$ERR"):$(grep -c 'queued' "$ERR"):$(cat "$OUT")"
+has "…with the command that shows it, and only one queued since the question" "jsw wait --landing JSW-3 --queued-after $(stub_newest landing.queued)" "$(cat "$ERR")"
+eq "…never that no app answers, never queued, nothing on stdout" "0:0:" "$(grep -c 'no app answers' "$ERR"):$(sed 's/--queued-after [0-9]*//' "$ERR" | grep -c 'queued'):$(cat "$OUT")"
+# Item 1309: that very command, while JSW-3's landing from before is there (50, ended): never answered with it
+ASKED=$(sed -n 's/.*jsw wait \(--landing JSW-3 --queued-after [0-9]*\).*/\1/p' "$ERR")
+JSW_TOKEN=tok-1 J wait $ASKED --until end --timeout 1 >"$OUT" 2>"$ERR"; rc "that command, with none queued since -> 0" 0 $?
+eq "it doesn't show the landing from before: a timeout" "timeout:null" "$(jq -r '"\(.woke):\(.landing)"' "$OUT")"
+has "it says that none was queued since the question" "no landing of JSW-3 has been queued since you asked" "$(cat "$ERR")"
+( sleep 1; stub emit '{"type": "landing.queued", "subject_type": "Landing", "subject_id": 52, "payload": {"key": "JSW-4"}}'
+  stub emit '{"type": "landing.queued", "subject_type": "Landing", "subject_id": 51, "payload": {"key": "JSW-3"}}'
+  stub emit '{"type": "landing.step", "subject_type": "Landing", "subject_id": 51, "payload": {"step": "merge"}}' ) & EMIT=$!
+JSW_TOKEN=tok-1 J wait $ASKED --timeout 20 >"$OUT" 2>"$ERR"; rc "that command, the app queues it a moment later -> 0" 0 $?
+wait "$EMIT"
+eq "it waits for that one, no other issue's, and says it is queued" "change:landing.queued:51" "$(jq -r '"\(.woke):\(.event.type):\(.landing.id)"' "$OUT")"
+stub landing '{"id": 51, "status": "failed"}'
+JSW_TOKEN=tok-1 J wait $ASKED --until end --timeout 20 >"$OUT" 2>"$ERR"
+eq "…and answers its end, once it has ended" "end:51" "$(jq -r '"\(.woke):\(.landing.id)"' "$OUT")"
+stub landing '{"id": 51, "status": "running"}'
+run wait --landing 51 --queued-after 1; rc "--queued-after with a landing's ID -> 2" 2 $?
+run wait 11 --queued-after 1; rc "--queued-after without --landing -> 2" 2 $?
 stub config '{"merge_slow": "queued"}'
 JSW_TOKEN=tok-1 J merge JSW-3 >"$OUT" 2>"$ERR"; rc "merge, no answer in time, its landing queued meanwhile -> 0" 0 $?
 eq "it prints that landing, not the one from before the question" 51 "$(jq -r .id "$OUT")"
@@ -1554,6 +1578,13 @@ run wait --mine --after 106 --timeout 5; rc "the API gone under the long-poll ->
 eq "it says the after it had, there too" "error:106" "$(jq -r '"\(.woke):\(.after)"' "$OUT")"
 stub config '{"events_fail": false}'
 
+# JSW-179: the app doesn't answer the list in time, or breaks off: the wait fails with its reason, never without a word
+stub config '{"mine_late": "dropped"}'
+run wait --mine --after 107 --timeout 5; rc "the list's connection broken off -> 10" 10 $?
+has "it says so" "broke off without an answer" "$(cat "$ERR")"
+eq "it says the after it had, there too" "error:107" "$(jq -r '"\(.woke):\(.after)"' "$OUT")"
+stub config '{"mine_late": ""}'
+
 # Pending (a story's Start, an executor's QA not read yet): not idle; the run it queues joins the wait.
 stub config '{"mine": [], "pending": [{"kind": "qa", "id": 10, "issue_key": "JSW-1"}]}'
 run wait --mine --timeout 2
@@ -1605,6 +1636,7 @@ run wait --landing 50 --until change --timeout 20; rc "wait --landing --until ch
 eq "and so does an explicit --until change" "end:failed" "$(jq -r '"\(.woke):\(.landing.status)"' "$OUT")"
 run wait --landing JSW-1 --until end --timeout 20; rc "wait --landing KEY -> 0" 0 $?
 eq "a KEY is the issue's latest landing" "end:50" "$(jq -r '"\(.woke):\(.landing.id)"' "$OUT")"
+has "it says which one that is, and when it was asked for" "JSW-1's latest landing is 50, asked for at 2026-12-01T08:00:00Z" "$(cat "$ERR")"
 run wait --landing JSW-2 --timeout 1; rc "a KEY with no landing -> 4" 4 $?
 has "it says how to queue one" "jsw merge JSW-2" "$(cat "$ERR")"
 run wait --landing 404 --timeout 1; rc "no such landing -> 4" 4 $?

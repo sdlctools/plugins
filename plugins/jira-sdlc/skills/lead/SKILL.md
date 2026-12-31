@@ -61,6 +61,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/jsw.sh" login --code "<
 | `0` | logged in: the answer names the session and the `conversation` it is bound to | go to step 2 |
 | `5` | the app refused the code: used already, older than ten minutes, or sent from outside a Claude Code conversation | relay its reason, say where a new code comes from (below), stop |
 | `3`, `6`, `7` | no such session, no app at `JSW_URL`, or an app and a `jsw` of different versions | relay the reason as printed, stop |
+| `10` | the app was asked and didn't answer in time: the code may be used up all the same | `jsw whoami` (below): the lead → step 2; else relay the reason, say where a new code comes from, stop |
 
 **Without a code** — a resumed conversation (`claude --resume`, `--continue`) keeps
 its id, so it may be the lead already. Ask before asking the user for anything:

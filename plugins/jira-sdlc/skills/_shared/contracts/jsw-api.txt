@@ -18,7 +18,9 @@
 # its id, an issue's newest landing by its work) and the id `merge` prints, the landing the app queued. The app checks a
 # merge in full before it queues it, and goes on when the caller has left (JSW-179): when no answer comes in time, or the
 # connection breaks off, `merge` reads landing.queued's events once, those after a cursor it took before it asked, prints
-# the landing one of them queued for this key (exit 0), and otherwise says "asked, not confirmed yet" with exit 10, never
+# the landing one of them queued for this key (exit 0), and otherwise says "asked, not confirmed yet" with exit 10 and the
+# command that waits for it, `wait --landing KEY --queued-after <that cursor>`: the same events, a landing from before the
+# question never taken for its answer (a KEY alone is the issue's newest landing, said with its `created`), never
 # that no app answers (exit 6: nobody there, so nothing was asked). Asked again it queues no second landing: 409, the live
 # one named. `entry-confirm` (JSW-92) is what `entry check` calls and repos.sh's
 # guard reads before any user command run through the app's entry (contracts/user-entry.txt): the route and query, the
@@ -100,7 +102,7 @@ exit=0
 GET /api/v1/landings/<id>/
 reads .id .status .error
 GET /api/v1/issues/<KEY>/work/
-reads .landings[0].id
+reads .landings[0].id .landings[0].created
 POST /api/v1/issues/<KEY>/merge/
 reads .id
 event landing.queued .subject_id .payload.key

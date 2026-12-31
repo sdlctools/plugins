@@ -450,6 +450,8 @@ v_advance() {
 # `recorded=<label> <sha, 12 hex> <state> <when>`, then `missing=<label> <sha, 12 hex> <why>` and, when it can't be read
 # back, `unknown=<label> <sha, 12 hex> <why>`; `record=` only once every head has it. Exit 1 when GitHub refused one, 4
 # when one isn't known (no answer included), the error= naming both sides; the same command again is safe, and the way on.
+# Safe, since it never takes back a later verdict (rec_newer): another run's, recorded after this run's on any head of the
+# set, refuses the command before any post.
 
 REC_RUN="" REC_ERR=""
 # rec_run — the run the record names: the web app's (JSW_RUN, set on every run it starts) or this Claude Code
@@ -479,8 +481,24 @@ rec_there() {
   [ -n "$REC_AT" ]
 }
 
+# rec_newer <slug> <sha> — another run's verdict is on that commit, recorded after one of this run's: 0 (REC_BY: its words),
+# 1 there is none, 4 it can't be read (ERRF). GitHub keeps every status of a commit and lists the newest first; only this
+# account's count, as everywhere.
+REC_BY=""
+rec_newer() {
+  local out
+  REC_BY=""
+  out=$(github "$1" bash "$GH_SH" api "repos/$1/commits/$2/statuses?per_page=100" 2>"$ERRF") || return 4
+  REC_BY=$(printf '%s' "$out" | jq -r --arg run "$REC_RUN" '
+    def ours: .description // "" | split(" · run ") | (.[1] // "") | split(" ")[0] == $run;
+    [.[] | select(.context == "jsw/review")] | (first(.[] | select(ours)) // null) as $mine
+    | if $mine == null then "" else first(.[] | select(.creator.login == $mine.creator.login)) | if ours then "" else .description end end' 2>/dev/null) \
+    || { echo "answered no list of statuses" > "$ERRF"; return 4; }
+  [ -n "$REC_BY" ]
+}
+
 v_record_review() {
-  local key state desc d st code lock heads repo slug n sha label dir here out created id rc why refused="" on="" not="" unk="" lines=""
+  local key state desc d st code lock heads repo slug n sha label dir here out created id rc why refused="" on="" not="" unk="" lines="" unread=" "
   mc_requires
   key=$OPT_KEY
   [ -n "$key" ] || key=$(mc_branch_key "$(git -C "$ROOT" branch --show-current 2>/dev/null)")
@@ -514,8 +532,23 @@ $heads
 EOF2
   lock=$(jq -r '.story // .key' "$MC_DIR/facts.json")
   mlock_need "$lock"
+  # A repeat (a head was missing the first time) never replaces what another reviewer recorded since: read under the lock
+  # every verdict takes, on every head, before any post.
   while IFS=$'\t' read -r repo slug n sha label; do
     [ -n "$repo" ] || continue
+    rec_newer "$slug" "$sha"
+    case $? in
+      0) why="another run's verdict was recorded after this run's on $label ($REC_BY)"; mlock_release
+         fail "$why: nothing is recorded over it, review again in a new run" ;;
+      4) why=$(mc_err); unread="$unread$label "; unk="$unk${unk:+, }whether it is on $label isn't known ($why)"; lines="${lines}unknown=$label ${sha:0:12} $why
+" ;;
+    esac
+  done <<EOF2
+$heads
+EOF2
+  while IFS=$'\t' read -r repo slug n sha label; do
+    [ -n "$repo" ] || continue
+    case "$unread" in *" $label "*) continue ;; esac   # what is on it isn't known: nothing is posted over it
     out=$(github "$slug" bash "$GH_SH" api -X POST "repos/$slug/statuses/$sha" -f state="$state" -f context=jsw/review -f description="$desc" 2>"$ERRF"); rc=$?
     if [ "$rc" -eq 0 ] && printf '%s' "$out" | jq -e --arg s "$state" --arg d "$desc" '.state == $s and .context == "jsw/review" and .description == $d' >/dev/null 2>&1; then
       created=$(printf '%s' "$out" | jq -r '.created_at // ""'); id=$(printf '%s' "$out" | jq -r '.id // "-"')

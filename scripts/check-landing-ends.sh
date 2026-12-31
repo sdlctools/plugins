@@ -255,8 +255,8 @@ is "a member merged, then the lander's read fails: the same" "$(play lander | ta
 exit=4"
 
 mk nothing "unknown $LOCK"
-is "nothing merged, the first read fails: nothing done, as before" "$(play nothing)" "key=XX-5
-error=$LOCK: nothing done, run it again
+is "nothing merged, the first read fails: this call merged nothing" "$(play nothing)" "key=XX-5
+error=$LOCK: this call merged nothing, run it again
 exit=4"
 
 mk refused "approved .:acme/parent#4"; echo "acme/parent#4 refused" > "$LAB/case-refused/merges"

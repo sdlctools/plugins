@@ -9,8 +9,8 @@ TMOUT_CMD=""; command -v timeout >/dev/null 2>&1 && TMOUT_CMD="timeout $GH_LIMIT
 # github <owner/repo, or the checkout whose origin it is> [fetch_again] <command…> — one call to GitHub under the limit
 # (JSW-179). Its stdout goes through. A failure's first line on stderr names the repository: "no answer from GitHub in 30 s
 # (<owner>/<repo>)" when the limit ended it, else git's or GitHub's own words with "(<owner>/<repo>)" after them. Exit:
-# 124 when no answer came (the limit; a gateway's 5xx or a connection lost on the way: github_lost), so what the call was
-# to write may have been written all the same, or may be yet; else the command's own.
+# 124 when no answer came (the limit; a gateway's 5xx or a connection lost on the way: github_lost; the command killed), so
+# what the call was to write may have been written all the same, or may be yet; else the command's own.
 github() {
   local repo="$1" again="" said rc; shift
   if [ "$1" = fetch_again ]; then again=fetch_again; shift; fi
@@ -22,7 +22,7 @@ github() {
   # a refused push says "To <url>" before its reason: the reason first
   printf '%s\n' "$said" | awk -v r="$repo" '!n && /^To / { to = $0; next } NF && !n++ { sub(/[ \t\r]+$/, ""); sub(/^[ \t]+/, ""); print $0 " (" r ")"; next }
     { print } END { if (!n) print to " (" r ")" }' >&2
-  ! github_lost "$said" || return 124
+  if [ "$rc" -ge 130 ] || github_lost "$said"; then return 124; fi   # 128 and a signal: killed on the way (git's own are 128, 129)
   return "$rc"
 }
 # github_name <checkout> — the repository its origin names, else the folder's name.
@@ -33,9 +33,22 @@ github_name() {
   printf '%s' "${1##*/}"
 }
 # github_lost <stderr> — it says the answer was lost on the way: a gateway's or server's error, a connection dropped or never
-# made. Anything GitHub or git answered (a refusal, a rejected push, no permission) isn't: those are its own "no".
-github_lost() {
-  printf '%s\n' "$1" | grep -qiE 'HTTP 5[0-9][0-9]|returned error: 5[0-9][0-9]|something went wrong while executing your query|error connecting to|could not resolve host|no such host|failed to connect|connection (timed out|reset|refused|closed)|operation timed out|i/o timeout|tls handshake|deadline exceeded|unexpected (EOF|disconnect)|early EOF|: EOF|hung up unexpectedly|RPC failed'
+# made. Anything GitHub or git answered (a refusal, a rejected push, no permission) isn't: those are its own "no", whatever
+# else the text says ("RPC failed; HTTP 403"). A list of words is never whole: a caller whose write can't be undone (the merge)
+# goes by github_no instead, and takes what neither knows for no answer.
+GITHUB_LOST='HTTP (408|5[0-9][0-9])|returned error: (408|5[0-9][0-9])|something went wrong while executing your query'   # a gateway's
+GITHUB_LOST="$GITHUB_LOST|error connecting to|could not resolve host|no such host|name resolution|name or service not known|server misbehaving"
+GITHUB_LOST="$GITHUB_LOST|failed to connect|network is unreachable|no route to host|connection (was )?(timed out|reset|refused|closed|lost|force closed)"
+GITHUB_LOST="$GITHUB_LOST|closed (network|idle) connection|connection to .* closed|broken pipe|goaway|stream error|not closed cleanly|(send|recv) failure"
+GITHUB_LOST="$GITHUB_LOST|SSL_ERROR_SYSCALL|SSL_read|(GnuTLS|TLS|SSL) (recv|send|connection)|tls handshake|gnutls_handshake|kex_exchange_identification"
+GITHUB_LOST="$GITHUB_LOST|operation (timed out|too slow)|i/o timeout|timeout awaiting|Client.Timeout|deadline exceeded|request canceled|context canceled"
+GITHUB_LOST="$GITHUB_LOST|unexpected (EOF|disconnect|end of JSON input)|early EOF|: EOF|empty reply from server|hung up unexpectedly|RPC failed"
+github_lost() { ! github_no "$1" && printf '%s\n' "$1" | grep -qiE "$GITHUB_LOST"; }
+# github_no <stderr> — GitHub's own no, in words that only an answer of its has: a GraphQL error, an HTTP 4xx (408 is a
+# gateway's: it waited in vain), or gh's word on a PR that GitHub says isn't mergeable. The call was answered, and not done.
+github_no() {
+  ! printf '%s\n' "$1" | grep -qiE 'HTTP 408|returned error: 408|something went wrong while executing your query' || return 1
+  printf '%s\n' "$1" | grep -qiE 'GraphQL: |HTTP 4[0-9][0-9]|returned error: 4[0-9][0-9]|is not mergeable'
 }
 
 # fetch_again <a git fetch…> — every fetch of repos.sh, _playground.sh and the machine/ files goes through here. Two

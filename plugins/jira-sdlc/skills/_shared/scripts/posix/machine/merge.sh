@@ -33,8 +33,8 @@
 # lander made, 12 hex> or -, then, once the set has merged, advance's did= and notice= lines (ready for Done, a hold
 # released and the next features cut at once, JSW-92), after=<what failed once the set had merged: it needs no new
 # merge> when something did, state= after; error=<reason> with exit 1 refused (nothing more
-# merged), 4 unknown (a read that wasn't complete: its reason says what had merged by then, or "nothing done"; or a merge
-# whose answer was lost). What merged before a refusal is listed. Once every PR of the set has merged, as GitHub says, a
+# merged), 4 unknown (a read that wasn't complete: its reason says what this call had merged by then, or that this call merged
+# nothing, never "nothing done": what an earlier call did, a read that failed can't tell; or a merge whose answer was lost). What merged before a refusal is listed. Once every PR of the set has merged, as GitHub says, a
 # read that fails is no refusal: state=merged, exit 0, with after= if advance fails too. A CI gate that
 # stopped it says ci=pending|red <slug>#<n> <head, 12 hex> before its error= (the app's CI wait reads the field, never
 # the reason), and under it unstarted=<slug>#<n> <workflows> when they have no run at all on that head (JSW-178). A
@@ -90,14 +90,14 @@ mg_advance() {
   printf 'repos: merged, but %s\n' "$MG_AFTER" >&2
 }
 # mg_unread <why> — a read failed after this call merged. The set's last PR merged (MG_SET): the set has merged, whatever
-# the read says, so the answer is merged and advance reads again. Else what merged is said with the failure, never
-# "nothing done".
+# the read says, so the answer is merged and advance reads again. Else what merged is said with the failure, and a call that
+# merged nothing speaks of itself alone: an earlier call may have merged a member, which this read couldn't see (JSW-179).
 MG_SET="" MG_UNREAD=""
 mg_unread() {
   if [ -n "$MG_SET" ]; then MG_UNREAD=$1; mg_merged; fi
   if [ -n "$MG_MERGED" ]; then mg_fail 4 "$1: $MG_MERGED merged, the rest of the set isn't known: run it again"; fi
   if [ "$MG_LANDED" != - ] || [ -n "$LAND_TRIED" ]; then mg_fail 4 "$1: nothing more done, run it again"; fi
-  mg_fail 4 "$1: nothing done, run it again"
+  mg_fail 4 "$1: this call merged nothing, run it again"
 }
 # mg_merged — the set has merged: its hold ended, advanced, state=merged.
 mg_merged() {
@@ -150,22 +150,27 @@ mg_qa() {
 }
 
 # mg_merge_one <repo> <slug> <n> <head> — merge one PR pinned to <head>: 0 merged (or found merged on that head: GitHub
-# answered a retry); 1 refused, by GitHub's own answer; 4 unknown (MG_ASKED, MG_ERR): no answer came and GitHub doesn't show
+# answered a retry); 1 refused, by GitHub's own no (github_no) or by gh.sh before it asked; 4 unknown (MG_ASKED, MG_ERR): no answer came and GitHub doesn't show
 # it merged, which it may still do, or whether it went through can't be read; 3 merged meanwhile, on another head, so not by
 # this call: read again. Nothing is asked twice here: the next call reads first.
 MG_ERR=""
 mg_merge_one() {
-  local pr rc at
+  local pr rc at said no=""
   github "$2" env JSW_LANDING="${MG_ENTRY:-user.sh}" bash "$GH_SH" pr merge "$3" -R "$2" --merge --match-head-commit "$4" >/dev/null 2>"$ERRF"; rc=$?
   [ "$rc" -ne 0 ] || return 0
-  if [ "$rc" -eq 124 ]; then MG_ERR="$2#$3: $(mc_err)"; else MG_ERR="$2#$3: GitHub refused the merge ($(mc_err))"; fi
+  said=$(cat "$ERRF")
+  case "$said" in "jst-gh: "*) MG_ERR="$2#$3: the merge wasn't asked for ($(mc_err))"; return 1 ;; esac
+  # "refused" is only GitHub's own no. Any other failure, in words nobody listed too, is an answer that is missing
+  if github_no "$said"; then no=1; MG_ERR="$2#$3: GitHub refused the merge ($(mc_err))"
+  elif grep -q "^no answer from GitHub" "$ERRF"; then MG_ERR="$2#$3: $(mc_err)"
+  else MG_ERR="$2#$3: no answer of GitHub's to the merge ($(mc_err))"; fi
   # a merge that went through and answered an error, or nothing at all: GitHub's own record says
   pr=$(land_pr_read "$2" "$3") || { MG_ASKED="merge $2#$3 ${4:0:12}"; MG_ERR="$MG_ERR, and whether it went through can't be read ($(mc_err))"; return 4; }
   if [ "$(printf '%s' "$pr" | cut -f3)" = true ] && [ "$(printf '%s' "$pr" | cut -f4)" != "" ]; then
     at=$(printf '%s' "$pr" | cut -f5); [ -z "$at" ] || [ "$at" = "$4" ] || return 3
     return 0
   fi
-  [ "$rc" -eq 124 ] || return 1
+  [ -z "$no" ] || return 1
   MG_ASKED="merge $2#$3 ${4:0:12}"; MG_ERR="$MG_ERR, and GitHub doesn't show it as merged: it may still go through"
   return 4
 }
