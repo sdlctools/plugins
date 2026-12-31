@@ -3924,13 +3924,62 @@ done
 ck_go; is "  …and the next call makes it, once" "$(lt_said)" "0|merged||acme/app#11 acme/parent#4"
 lt_world v3 app; HA=$(ck_h app); late killed 1 'gh pr merge 11 *'; ck_go
 is "16. gh killed on the way, without a word: can't tell" "$(lt_said); $(ck_err | grep -c 'refused')" "4||merge acme/app#11 $HA|; 0"
+i=0
 for x in 'GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)' \
          'X Pull request acme/app#11 is not mergeable: the base branch policy prohibits the merge.'; do
-  i=$((i + 1)); lt_world "v2$i" app; printf '%s\n' "$x" > "$FAKE_STATE/late.says"; late said 1 'gh pr merge 11 *'; ck_go
+  i=$((i + 1)); lt_world "v5$i" app; printf '%s\n' "$x" > "$FAKE_STATE/late.says"; late said 1 'gh pr merge 11 *'; ck_go
   is "16. GitHub's own no, «${x:0:60}»: refused" "$(lt_said); $(ck_err | grep -c 'GitHub refused the merge')" "1|||; 1"
 done
 printf 'jst-gh: GITHUB_PAT_TOKEN is unset\n' > "$FAKE_STATE/late.says"; late said 1 'gh pr merge 11 *'; ck_go
 is "16. gh.sh's own refusal: GitHub was never asked, and that is said" "$(lt_said); $(ck_err)" "1|||; acme/app#11: the merge wasn't asked for (jst-gh: GITHUB_PAT_TOKEN is unset (acme/app))"
+
+# The words themselves (machine/fetch.sh), as gh, git, curl and ssh write them: an answer lost on the way, or GitHub's own no
+gh_reads() { bash -c '. "$1"; if github_no "$2"; then echo no; elif github_lost "$2"; then echo lost; else echo neither; fi' _ "$P/machine/fetch.sh" "$1"; }
+bad=""; n=0
+while IFS='|' read -r want x; do
+  [ -n "$want" ] || continue
+  n=$((n + 1)); got=$(gh_reads "$x"); [ "$got" = "$want" ] || bad="$bad$x: $got, not $want; "
+done <<'E'
+lost|HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)
+lost|gh: Request Timeout (HTTP 408)
+lost|GraphQL: Something went wrong while executing your query. This may be the result of a timeout
+lost|Post "https://api.github.com/graphql": http2: server sent GOAWAY and closed the connection; LastStreamID=1999, ErrCode=NO_ERROR
+lost|Post "https://api.github.com/graphql": http2: client connection lost
+lost|Post "https://api.github.com/graphql": write: broken pipe
+lost|Post "https://api.github.com/graphql": stream error: stream ID 3; INTERNAL_ERROR; received from peer
+lost|Post "https://api.github.com/graphql": net/http: request canceled (Client.Timeout exceeded while awaiting headers)
+lost|Post "https://api.github.com/graphql": use of closed network connection
+lost|Get "https://api.github.com/": dial tcp: lookup api.github.com: Temporary failure in name resolution
+lost|Get "https://api.github.com/": dial tcp 140.82.121.6:443: connect: network is unreachable
+lost|unexpected end of JSON input
+lost|error: RPC failed; curl 92 HTTP/2 stream 5 was not closed cleanly: CANCEL (err 8)
+lost|error: RPC failed; curl 56 GnuTLS recv error (-54): Error in the pull function.
+lost|fatal: unable to access 'https://github.com/a/b.git/': OpenSSL SSL_read: Connection was reset, errno 10054
+lost|fatal: unable to access 'https://github.com/a/b.git/': Empty reply from server
+lost|fatal: unable to access 'https://github.com/a/b.git/': The requested URL returned error: 503
+lost|client_loop: send disconnect: Broken pipe
+lost|kex_exchange_identification: Connection closed by remote host
+lost|Connection to github.com closed by remote host.
+lost|ssh: connect to host github.com port 22: No route to host
+no|GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)
+no|GraphQL: Pull Request is not mergeable (mergePullRequest)
+no|X Pull request acme/app#11 is not mergeable: the base branch policy prohibits the merge.
+no|gh: Resource not accessible by personal access token (HTTP 403)
+no|gh: Validation Failed (HTTP 422)
+no|error: RPC failed; HTTP 403 curl 22 The requested URL returned error: 403
+no|error: RPC failed; HTTP 413 curl 22 The requested URL returned error: 413
+neither|! [rejected] development -> development (stale info)
+neither|remote: Permission to acme/app.git denied to somebody.
+neither|git@github.com: Permission denied (publickey).
+E
+is "16. what gh, git, curl and ssh say: an answer lost, or GitHub's own no ($n of them)" "$bad" ""
+# The lander's push goes by the same words: lost each time it is unknown, never refused; GitHub's no is a refusal
+i=0
+for x in killed 'client_loop: send disconnect: Broken pipe' 'error: RPC failed; HTTP 403 curl 22 The requested URL returned error: 403'; do
+  i=$((i + 1)); lt_world "v4$i" app; how=said; [ "$x" != killed ] || how=killed; printf '%s\n' "$x" > "$FAKE_STATE/late.says"
+  late "$how" 9 'git * push *:refs/heads/feature/XX-5*'; ck_go
+  is "16. the lander's push, each time «${x:0:50}»" "$(field "$OUT" exit) $(ck_merges)" "$(case "$x" in *403) echo 1 ;; *) echo 4 ;; esac) acme/app#11"
+done
 fi   # section 16f
 
 if section 16b; then
