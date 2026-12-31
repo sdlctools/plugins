@@ -282,18 +282,19 @@ else ok "jira.sh: no -u/--user anywhere"; fi
 # gh.sh — what the app asks it, before a merge: gh's answer passes through as gh gave it.
 # The app's read of a head's jsw/review (core/records.py read_status builds the same query).
 REVIEW_Q='query { viewer { login } repository(owner: "acme", name: "app") { object(oid: "0123456789abcdef0123456789abcdef01234567") { ... on Commit { status { context(name: "jsw/review") { state description createdAt creator { login } } } } } } }'
+MERGED_JQ='[.merged_at, .head.sha, .merged_by.login] | @tsv'   # core/landing.py merged_pr asks the same
 G="$LAB/gproj"; mkdir -p "$G/.jst"; git -C "$G" init -q; git -C "$G" remote add origin git@github.com:acme/app.git
 cp "$J/.jst/jira-sdlc-tools.env" "$J/.jst/.gitignore" "$G/.jst/"; cp "$J/.jst/jira-sdlc-tools.local.env" "$G/.jst/"
 mkdir -p "$LAB/gbin"
 { printf '#!/usr/bin/env bash\n[ "${GH_TOKEN:-}" = dummy ] || { echo "fake gh: no project PAT" >&2; exit 4; }\ncase "$*" in\n'
-  for c in actions-runs actions-jobs pr-view base-tip pr-merged-at review-status; do
+  for c in actions-runs actions-jobs pr-view base-tip pr-merged review-status; do
     case $c in
       review-status) a="api graphql -f query=$REVIEW_Q" ;;
       actions-runs) a='api repos/acme/app/actions/runs?head_sha=0123456789abcdef0123456789abcdef01234567&per_page=100' ;;
       actions-jobs) a='api repos/acme/app/actions/runs/501/jobs?per_page=100' ;;
       pr-view) a='pr view 7 -R acme/app --json files,additions,deletions,changedFiles,mergeable,mergeStateStatus,headRefOid' ;;
       base-tip) a='api repos/acme/app/branches/development --jq .commit.sha' ;;
-      pr-merged-at) a='api repos/acme/app/pulls/7 --jq .merged_at' ;;
+      pr-merged) a="api repos/acme/app/pulls/7 --jq $MERGED_JQ" ;;
     esac
     printf '  "%s") cat <<'"'"'BODY'"'"'\n%s\nBODY\n  ;;\n' "$(printf '%s' "$a" | sed 's/[\\"$`]/\\&/g')" "$(contract_body gh "$c" | sed '/^exit=/d')"
   done
@@ -304,7 +305,7 @@ contract_run gh actions-runs ghx api "repos/acme/app/actions/runs?head_sha=01234
 contract_run gh actions-jobs ghx api "repos/acme/app/actions/runs/501/jobs?per_page=100"
 contract_run gh pr-view ghx pr view 7 -R acme/app --json files,additions,deletions,changedFiles,mergeable,mergeStateStatus,headRefOid
 contract_run gh base-tip ghx api repos/acme/app/branches/development --jq .commit.sha
-contract_run gh pr-merged-at ghx api repos/acme/app/pulls/7 --jq .merged_at
+contract_run gh pr-merged ghx api repos/acme/app/pulls/7 --jq "$MERGED_JQ"
 contract_run gh review-status ghx api graphql -f "query=$REVIEW_Q"
 contract_run gh api-error ghx api repos/acme/app/actions/runs/999/jobs
 # What a head's checks read (JSW-178): each `ci-*` case's answers, the filtered list's then the plain one's, handed on by
