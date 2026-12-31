@@ -249,6 +249,7 @@ def gh_main(args):
                           "merged_at": "2026-12-02T00:00:00Z" if merged else None,
                           "merge_commit_sha": p.get("merge_oid") if merged else "e" * 40,   # an open PR's: a test merge
                           "head": {"ref": p["head"], "sha": p.get("head_oid") or git(repo["git"], "rev-parse", f"refs/heads/{p['head']}")},
+                          "merged_by": {"login": p.get("merged_by", "ada")} if merged else None,
                           "base": {"ref": p["base"]}}))
         return 0
     if args[:2] == ["pr", "create"]:   # pr create -R <slug> --base <b> --head <h> --title <t> --body-file <f>
@@ -276,16 +277,19 @@ def gh_main(args):
         st = gh_state()
         repo = st["repos"].get(slug)
         p = next((p for p in (repo or {}).get("prs", []) if p["number"] == n), None)
+        if p is not None and p["state"] == "MERGED":   # as the real gh (2.101.0): well, whatever commit was asked for, and no merge sent
+            print(f"! Pull request {slug}#{n} was already merged", file=sys.stderr)
+            return 0
         if p is None or p["state"] != "OPEN":
             print(f"gh: Pull request #{n} is not open", file=sys.stderr)
             return 1
         head = p.get("head_oid") or git(repo["git"], "rev-parse", f"refs/heads/{p['head']}")
         if opt.get("--match-head-commit") and opt["--match-head-commit"] != head:
-            print(f"gh: Head branch was modified. Review and try the merge again. (HTTP 409)", file=sys.stderr)
+            print("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)", file=sys.stderr)
             return 1
         p["head_oid"] = head
         p["merge_oid"] = merge_in_bare(repo["git"], p["head"], p["base"], f"Merge pull request #{n}")
-        p["state"] = "MERGED"
+        p["state"], p["merged_by"] = "MERGED", st["viewer"]
         st.setdefault("merges", []).append(f"{slug}#{n}")
         save("gh.json", st)
         return 0
@@ -594,12 +598,12 @@ def ctl(args):
             if len(a) > 4 and a[4]:
                 p["head_oid"] = a[4]
             repo["prs"].append(p)
-        elif cmd == "merge":                   # merge <slug> <number>: a real merge in the bare repo
+        elif cmd == "merge":                   # merge <slug> <number> [who, else ada]: a real merge in the bare repo, by hand
             repo = st["repos"][a[0]]
             p = next(p for p in repo["prs"] if p["number"] == int(a[1]))
             p["head_oid"] = p.get("head_oid") or git(repo["git"], "rev-parse", f"refs/heads/{p['head']}")
             p["merge_oid"] = merge_in_bare(repo["git"], p["head"], p["base"], f"Merge pull request #{a[1]}")
-            p["state"] = "MERGED"
+            p["state"], p["merged_by"] = "MERGED", a[2] if len(a) > 2 else "ada"
             print(p["merge_oid"])
         elif cmd == "prset":                   # prset <slug> <number> <field> <value|"">: last_oid, merge_oid, head_oid
             p = next(p for p in st["repos"][a[0]]["prs"] if p["number"] == int(a[1]))

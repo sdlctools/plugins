@@ -8,7 +8,8 @@
 # stderr. Release deletes the ref only while it is still ours; before that, it keeps the commit statuses this
 # process posted in the ledger (refs/jsw/posted/<name>, below).
 # A lock is refused (1) only when somebody else holds it (JSW-179). One GitHub didn't answer about is unknown (4), never
-# refused and never taken; and one's own is one's own: a push whose answer was lost, and whose commit is the one on origin,
+# refused and never taken; one that GitHub itself refuses (no right to push there: github_no) is refused, with its words, since
+# asking again changes nothing; and one's own is one's own: a push whose answer was lost, and whose commit is the one on origin,
 # took it; and a lock left by an earlier call of the same landing (its release unanswered, or its take, come late) is taken
 # over at once. That is only for a landing of the app's: JSW_HOLDER "landing <id> …", which never has two calls at a time.
 #
@@ -33,23 +34,25 @@ mlock_ours() { case "${JSW_HOLDER:-}" in "landing "*) [ "$1" = "$JSW_HOLDER" ] ;
 
 # mlock_push <ref> <the commit it holds now, empty: none> <the commit to hold, empty: delete it> — one atomic write of a
 # lock's ref, its answer checked on origin when the push fails: 0 the ref is as asked; 1 it holds another commit
-# (MLP_NOW); 4 can't tell: no answer, and it isn't there (it may come late), or origin can't be read (MLOCK_ERR: the words).
+# (MLP_NOW); 2 GitHub refuses the write itself (github_no), and nobody else is known to hold it; 4 can't tell: no answer, and it
+# isn't there (it may come late), or origin can't be read (MLOCK_ERR: the words, of 2 and 4).
 MLP_NOW=""
 mlock_push() {
-  local out
+  local out no=4
   MLP_NOW=$3
   github "$ROOT" git -C "$ROOT" push -q --force-with-lease="$1:$2" origin "$3:$1" 2>"$ERRF" && { MLOCK_ERR=""; return 0; }
   MLOCK_ERR=$(awk 'NF { print; exit }' "$ERRF")
-  out=$(github "$ROOT" git -C "$ROOT" ls-remote origin "$1" 2>"$ERRF") || { MLP_NOW=""; return 4; }
+  ! github_no "$(cat "$ERRF")" || no=2
+  out=$(github "$ROOT" git -C "$ROOT" ls-remote origin "$1" 2>"$ERRF") || { MLP_NOW=""; return "$no"; }
   MLP_NOW=$(printf '%s\n' "$out" | awk '{ print $1; exit }')
   [ "$MLP_NOW" != "$3" ] || { MLOCK_ERR=""; return 0; }
   [ -z "$MLP_NOW" ] || [ "$MLP_NOW" = "$2" ] || return 1
-  return 4
+  return "$no"
 }
 
 # mlock_take <name> — take refs/jsw/lock/<name> on the root's origin. 0 when taken (MLOCK_HELD, MLOCK_SHA for the
 # first one; a second, the lander's `landing` while advance holds the story's, goes on MLOCK_MORE); 1 when someone else
-# holds it (MLOCK_ERR says who and since when); 4 when that isn't known (MLOCK_ERR: why).
+# holds it (MLOCK_ERR says who and since when), or GitHub refuses it (its words); 4 when that isn't known (MLOCK_ERR: why).
 MLOCK_ERR=""
 mlock_take() {
   local name="$1" ref="refs/jsw/lock/$1" tree c old since holder age msg
@@ -83,6 +86,7 @@ since=$(mlock_now)"
   mlock_push "$ref" "" "$c"; rc=$?
   case "$rc" in
     0) MLOCK_C=$c; return 0 ;;
+    2) MLOCK_ERR="GitHub refused the lock on $name ($MLOCK_ERR)"; return 1 ;;
     4) MLOCK_ERR="whether $ref was taken isn't known: $MLOCK_ERR"; return 4 ;;
   esac
   # Held already: whose, and since when?
@@ -134,9 +138,12 @@ since=$(mlock_now)"
     MLOCK_C=$c; return 0
   fi
   [ -z "$MLOCK_HOLD_KEPT" ] || [ "${MLOCK_HOLD_KEPT##* }" != "$c" ] || MLOCK_HOLD_KEPT=""
-  if [ "$rc" -eq 4 ]; then MLOCK_ERR="$name: whether its old lock was taken over isn't known: $MLOCK_ERR"
-  else MLOCK_ERR="$name: the stale lock moved while it was being taken over: try again"; fi
-  return "$rc"
+  case "$rc" in
+    4) MLOCK_ERR="$name: whether its old lock was taken over isn't known: $MLOCK_ERR"; return 4 ;;
+    2) MLOCK_ERR="GitHub refused the lock on $name ($MLOCK_ERR)" ;;
+    *) MLOCK_ERR="$name: the stale lock moved while it was being taken over: try again" ;;
+  esac
+  return 1
 }
 
 # The hold (JST_STORY_QA_ON_REFRESH=hold, stories-spec.md §10, JSW-90): at a story's Land, when development moved since its
@@ -180,6 +187,7 @@ mlock_hold() {
   mlock_push "$ref" "" "$c"; rc=$?
   case "$rc" in
     0) MLOCK_HOLD_NEW=1; return 0 ;;
+    2) MLOCK_ERR="GitHub refused the landing hold for $s ($MLOCK_ERR)"; return 1 ;;
     4) MLOCK_ERR="whether the landing lock is held for $s isn't known: $MLOCK_ERR"; return 4 ;;
   esac
   mlock_landing_read || { MLOCK_ERR="the landing lock can't be read ($(awk 'NF { print; exit }' "$ERRF")): try again"; return 4; }
@@ -192,10 +200,13 @@ mlock_hold() {
     # of its own is never read as held while another landing takes it over)
     if [ -n "$held" ] && [ "$age" -le "$(mlock_ttl)" ]; then return 0; fi
     mlock_push "$ref" "$ML_OLD" "$c"; rc=$?
-    [ "$rc" -ne 0 ] || return 0
-    if [ "$rc" -eq 4 ]; then MLOCK_ERR="whether the hold for $s was renewed isn't known: $MLOCK_ERR"
-    else MLOCK_ERR="the landing lock moved while its hold was being renewed: try again"; fi
-    return "$rc"
+    case "$rc" in
+      0) return 0 ;;
+      4) MLOCK_ERR="whether the hold for $s was renewed isn't known: $MLOCK_ERR"; return 4 ;;
+      2) MLOCK_ERR="GitHub refused the landing hold for $s ($MLOCK_ERR)" ;;
+      *) MLOCK_ERR="the landing lock moved while its hold was being renewed: try again" ;;
+    esac
+    return 1
   fi
   busy=""; [ -z "$held" ] || [ "$age" -gt "$(mlock_ttl)" ] || busy=1   # a landing of the held story's own, under its hold
   case "$held" in ''|*[!0-9]*) held=$since ;; esac
@@ -213,10 +224,13 @@ mlock_hold() {
     MLOCK_ERR="landing is locked by ${holder:-someone} since ${age}s ago: try again once it's done"; return 1
   fi
   mlock_push "$ref" "$ML_OLD" "$c"; rc=$?
-  [ "$rc" -ne 0 ] || { MLOCK_HOLD_NEW=1; return 0; }
-  if [ "$rc" -eq 4 ]; then MLOCK_ERR="whether the landing lock is held for $s isn't known: $MLOCK_ERR"
-  else MLOCK_ERR="the landing lock moved while it was being taken: try again"; fi
-  return "$rc"
+  case "$rc" in
+    0) MLOCK_HOLD_NEW=1; return 0 ;;
+    4) MLOCK_ERR="whether the landing lock is held for $s isn't known: $MLOCK_ERR"; return 4 ;;
+    2) MLOCK_ERR="GitHub refused the landing hold for $s ($MLOCK_ERR)" ;;
+    *) MLOCK_ERR="the landing lock moved while it was being taken: try again" ;;
+  esac
+  return 1
 }
 
 # mlock_hold_gone <STORY> — 0 when the story a hold is for has landed (repos.sh next reads it merged) or closed without
@@ -272,6 +286,7 @@ mlock_drop() {
   mlock_push "refs/jsw/lock/$1" "$2" ""
   case $? in
     1) printf 'repos: the lock on %s was no longer ours to release\n' "$1" >&2 ;;
+    2) printf 'repos: GitHub refused to release the lock on %s (%s): it ends by itself, %ss after it was taken\n' "$1" "$MLOCK_ERR" "$(mlock_ttl)" >&2 ;;
     4) printf 'repos: whether the lock on %s was released is not known (%s): it ends by itself, %ss after it was taken\n' "$1" "$MLOCK_ERR" "$(mlock_ttl)" >&2 ;;
   esac
   return 0

@@ -29,7 +29,9 @@
 #
 # Output: entry=<id> <user|policy> first through the app's entry (repos.sh's guard), key= (story= with --land), refreshed= and qa= with
 # --land, merged=<repo> <slug>#<n> <merge commit, 12 hex> per PR merged by this call, printed as it merges (a call
-# killed later has still said it), landed=<the commit this call's
+# killed later has still said it), other=<repo> <slug>#<n> <the head that merged, 12 hex> <the account that merged it, or -> per PR
+# that this call asked to merge and that GitHub's record shows merged by somebody else: on another commit, or by another
+# account (JSW-179: `gh pr merge` ends well on a PR that has merged already, whatever the commit), landed=<the commit this call's
 # lander made, 12 hex> or -, then, once the set has merged, advance's did= and notice= lines (ready for Done, a hold
 # released and the next features cut at once, JSW-92), after=<what failed once the set had merged: it needs no new
 # merge> when something did, state= after; error=<reason> with exit 1 refused (nothing more
@@ -40,8 +42,8 @@
 # the reason), and under it unstarted=<slug>#<n> <workflows> when they have no run at all on that head (JSW-178). A
 # refusal after this call's lander committed says landed=<it> before its error= too (review run 575).
 # No answer from GitHub is never a refusal (JSW-179): exit 4, and the call before the error= names what it asked for and
-# can't tell of: unanswered=merge <slug>#<n> <head, 12 hex> (a merge that GitHub doesn't show, or can't show, right after:
-# it may still go through), unanswered=land <slug> <commit, 12 hex> (the lander's commit, its push unanswered and not read
+# can't tell of: unanswered=merge <slug>#<n> <head, 12 hex> (a merge that GitHub doesn't show, or can't show, right after,
+# its call ended well or not: it may still go through; never once the PR's head has moved, since the merge is pinned), unanswered=land <slug> <commit, 12 hex> (the lander's commit, its push unanswered and not read
 # back). The next call reads all of it anew before it merges anything. Exit 1 is always GitHub's, the rules' or a person's no.
 #
 # contract: repos-merge (contracts/repos-merge.txt): the app's landing runs it, read by jira-sdlc-web core/landing.py.
@@ -149,33 +151,48 @@ mg_qa() {
       else "-" end' "$MC_DIR/facts.json"
 }
 
-# mg_merge_one <repo> <slug> <n> <head> — merge one PR pinned to <head>: 0 merged (or found merged on that head: GitHub
-# answered a retry); 1 refused, by GitHub's own no (github_no) or by gh.sh before it asked; 4 unknown (MG_ASKED, MG_ERR): no answer came and GitHub doesn't show
-# it merged, which it may still do, or whether it went through can't be read; 3 merged meanwhile, on another head, so not by
-# this call: read again. Nothing is asked twice here: the next call reads first.
-MG_ERR=""
+# mg_merge_one <repo> <slug> <n> <head> — merge one PR pinned to <head>. However the call ended, GitHub's own record then says
+# what became of it: `gh pr merge` ends well on a PR that has merged already, on whatever commit, and never compares it.
+# 0 merged on that head by this account (MG_OID: the merge commit; an earlier call's merge that came late too); 1 refused, by
+# GitHub's own no (github_no) or by gh.sh before it asked; 4 unknown (MG_ASKED, MG_ERR): GitHub doesn't show it merged, which it
+# may still do, or its record can't be read; 3 not this call's, read again: merged on another head or by another account
+# (other= printed), or open on another head, on which the merge asked for can't go through. Nothing is asked twice here: the
+# next call reads first.
+MG_ERR="" MG_OID=""
 mg_merge_one() {
-  local pr rc at said no=""
+  local pr rc at by me said no=""
+  MG_OID=""
   github "$2" env JSW_LANDING="${MG_ENTRY:-user.sh}" bash "$GH_SH" pr merge "$3" -R "$2" --merge --match-head-commit "$4" >/dev/null 2>"$ERRF"; rc=$?
-  [ "$rc" -ne 0 ] || return 0
   said=$(cat "$ERRF")
-  case "$said" in "jst-gh: "*) MG_ERR="$2#$3: the merge wasn't asked for ($(mc_err))"; return 1 ;; esac
-  # "refused" is only GitHub's own no. Any other failure, in words nobody listed too, is an answer that is missing
-  if github_no "$said"; then no=1; MG_ERR="$2#$3: GitHub refused the merge ($(mc_err))"
-  elif grep -q "^no answer from GitHub" "$ERRF"; then MG_ERR="$2#$3: $(mc_err)"
-  else MG_ERR="$2#$3: no answer of GitHub's to the merge ($(mc_err))"; fi
-  # a merge that went through and answered an error, or nothing at all: GitHub's own record says
+  if [ "$rc" -eq 0 ]; then MG_ERR="$2#$3: the merge call ended well"
+  else
+    case "$said" in "jst-gh: "*) MG_ERR="$2#$3: the merge wasn't asked for ($(mc_err))"; return 1 ;; esac
+    # "refused" is only GitHub's own no. Any other failure, in words nobody listed too, is an answer that is missing
+    if github_no "$said"; then no=1; MG_ERR="$2#$3: GitHub refused the merge ($(mc_err))"
+    elif github_merging "$said"; then MG_ERR="$2#$3: GitHub is merging it already ($(mc_err))"
+    elif grep -q "^no answer from GitHub" "$ERRF"; then MG_ERR="$2#$3: $(mc_err)"
+    else MG_ERR="$2#$3: no answer of GitHub's to the merge ($(mc_err))"; fi
+  fi
   if ! pr=$(land_pr_read "$2" "$3"); then
     # after GitHub's own no nothing of this call's is on its way: only whether somebody else merged it isn't known
     if [ -n "$no" ]; then MG_ERR="$MG_ERR, and whether it has merged meanwhile can't be read ($(mc_err))"
     else MG_ASKED="merge $2#$3 ${4:0:12}"; MG_ERR="$MG_ERR, and whether it went through can't be read ($(mc_err))"; fi
     return 4
   fi
-  if [ "$(printf '%s' "$pr" | cut -f3)" = true ] && [ "$(printf '%s' "$pr" | cut -f4)" != "" ]; then
-    at=$(printf '%s' "$pr" | cut -f5); [ -z "$at" ] || [ "$at" = "$4" ] || return 3
+  at=$(printf '%s' "$pr" | cut -f5)
+  if [ "$(printf '%s' "$pr" | cut -f3)" = true ]; then
+    if [ -z "$at" ]; then MG_ASKED="merge $2#$3 ${4:0:12}"; MG_ERR="$MG_ERR, and GitHub doesn't say which commit it merged"; return 4; fi
+    by=$(printf '%s' "$pr" | cut -f6); me=$(jq -r --arg r "$1" '[.repos[] | select(.repo == $r) | .viewer // ""] | first // ""' "$MC_DIR/facts.json")
+    if [ "$at" != "$4" ] || { [ -n "$by" ] && [ -n "$me" ] && [ "$by" != "$me" ]; }; then
+      printf 'other=%s %s#%s %s %s\n' "$1" "$2" "$3" "${at:0:12}" "${by:--}"
+      printf 'repos: %s#%s was merged by %s on %s, not by this call, which had asked for %s\n' "$2" "$3" "${by:-somebody else}" "${at:0:12}" "${4:0:12}" >&2
+      return 3
+    fi
+    MG_OID=$(printf '%s' "$pr" | cut -f4)
     return 0
   fi
   [ -z "$no" ] || return 1
+  [ -z "$at" ] || [ "$at" = "$4" ] || return 3
   MG_ASKED="merge $2#$3 ${4:0:12}"; MG_ERR="$MG_ERR, and GitHub doesn't show it as merged: it may still go through"
   return 4
 }
@@ -309,10 +326,7 @@ v_merge() {
             4) mg_fail 4 "$MG_ERR${MG_MERGED:+; $MG_MERGED merged before it}, run it again" ;;
             *) mg_fail 1 "$MG_ERR" ;;
           esac
-          why=$(land_pr_read "$slug" "$n")
-          [ "$(printf '%s' "$why" | cut -f3)" = true ] || all=""   # merged, says the merge; not read back
-          why=$(printf '%s' "$why" | cut -f4)
-          printf 'merged=%s %s#%s %s\n' "$repo" "$slug" "$n" "${why:0:12}"
+          printf 'merged=%s %s#%s %s\n' "$repo" "$slug" "$n" "${MG_OID:0:12}"
           MG_MERGED="$MG_MERGED${MG_MERGED:+, }$slug#$n"
           [ "$repo" = . ] || all=""
           done_any=1

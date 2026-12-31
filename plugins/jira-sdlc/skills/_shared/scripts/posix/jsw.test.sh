@@ -1147,8 +1147,10 @@ ASKED=$(sed -n 's/.*jsw wait \(--landing JSW-3 --queued-after [0-9]*\).*/\1/p' "
 JSW_TOKEN=tok-1 J wait $ASKED --until end --timeout 1 >"$OUT" 2>"$ERR"; rc "that command, with none queued since -> 0" 0 $?
 eq "it doesn't show the landing from before: a timeout" "timeout:null" "$(jq -r '"\(.woke):\(.landing)"' "$OUT")"
 has "it says that none was queued since the question" "no landing of JSW-3 has been queued since you asked" "$(cat "$ERR")"
-( sleep 1; stub emit '{"type": "landing.queued", "subject_type": "Landing", "subject_id": 52, "payload": {"key": "JSW-4"}}'
-  stub emit '{"type": "landing.queued", "subject_type": "Landing", "subject_id": 51, "payload": {"key": "JSW-3"}}'
+stub emit '{"type": "landing.queued", "subject_type": "Landing", "subject_id": 52, "payload": {"key": "JSW-4"}}'
+JSW_TOKEN=tok-1 J wait $ASKED --until end --timeout 1 >"$OUT" 2>"$ERR"
+eq "another issue's landing, queued since and alone, isn't taken for it" "timeout:null" "$(jq -r '"\(.woke):\(.landing)"' "$OUT")"
+( sleep 1; stub emit '{"type": "landing.queued", "subject_type": "Landing", "subject_id": 51, "payload": {"key": "JSW-3"}}'
   stub emit '{"type": "landing.step", "subject_type": "Landing", "subject_id": 51, "payload": {"step": "merge"}}' ) & EMIT=$!
 JSW_TOKEN=tok-1 J wait $ASKED --timeout 20 >"$OUT" 2>"$ERR"; rc "that command, the app queues it a moment later -> 0" 0 $?
 wait "$EMIT"

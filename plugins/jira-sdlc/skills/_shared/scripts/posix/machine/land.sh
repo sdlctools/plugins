@@ -284,7 +284,8 @@ land_pr_indexed() {
     | .number | tostring' 2>/dev/null
 }
 
-# land_pr_read <slug> <n> — "head\tbase\tmerged\tmerge_commit_sha\thead_sha" of PR <n> (merged: true or false); 1 on a read that
+# land_pr_read <slug> <n> — "head\tbase\tmerged\tmerge_commit_sha\thead_sha\tmerged_by" of PR <n> (merged: true or false; a
+# merged PR's head stays the commit that merged; merged_by: the account, empty when GitHub names none); 1 on a read that
 # failed or is incomplete (ERRF): no head or base, no merged_at at all, or merged with no merge commit (JSW-102 review
 # 472: jq would default each missing field, and a partial answer read as a verdict).
 land_pr_read() {
@@ -292,7 +293,7 @@ land_pr_read() {
   out=$(github "$1" bash "$GH_SH" api "repos/$1/pulls/$2" 2>"$ERRF") || return 1
   out=$(printf '%s' "$out" | jq -r 'select((.head.ref // "") != "" and (.base.ref // "") != "" and has("merged_at")
       and (.merged_at == null or (.merge_commit_sha // "") != ""))
-    | [.head.ref, .base.ref, (.merged_at != null | tostring), .merge_commit_sha // "", .head.sha // ""] | @tsv' 2>/dev/null)
+    | [.head.ref, .base.ref, (.merged_at != null | tostring), .merge_commit_sha // "", .head.sha // "", .merged_by.login // ""] | @tsv' 2>/dev/null)
   [ -n "$out" ] || { echo "answered no PR, or only part of one" > "$ERRF"; return 1; }
   printf '%s\n' "$out"
 }

@@ -119,7 +119,8 @@ echo "3. merge.sh's endings"
 # PRs), "unknown <why>" or "refuse <why>" (MC_REFUSE); the last line answers every read after it. S/merges: how each
 # GitHub merge ends, by "slug#n" (ok when unnamed): refused; lost (an error, and the PR can't be read back); or answered too
 # late (JSW-179, item 1241): late (merged, and no answer), unmade (not merged, and no answer), other (merged meanwhile, on
-# another head). S/found: a lander's commit whose push got no answer, found by the second read.
+# another head), already (the same, and the call ends well, as gh's does on a merged PR), unread (it ends well, and the PR can't
+# be read back). S/found: a lander's commit whose push got no answer, found by the second read.
 # S/advance: repos.sh advance's exit and output.
 mkdir -p "$LAB/sc"; ln -s "$POSIX/machine" "$LAB/sc/machine"
 cat > "$LAB/sc/repos.sh" <<'E'
@@ -131,7 +132,8 @@ cat > "$LAB/sc/gh.sh" <<'E'
 echo "merge $5#$3" >> "$S/log"
 how=$(sed -n "s|^$5#$3 ||p" "$S/merges" 2>/dev/null)
 case "$how" in
-  "") ;;
+  ""|unread) ;;
+  already) echo "! Pull request $5#$3 was already merged" >&2 ;;
   late|unmade) exit 124 ;;   # as `timeout` ends a call at its limit: no word
   lost) echo "HTTP 502" >&2; exit 1 ;;
   *) echo "GraphQL: Pull Request is not mergeable (mergePullRequest)" >&2; exit 1 ;;
@@ -175,9 +177,9 @@ play() (   # play <case> — v_merge on S's script; its output, then exit=<code>
   land_pr_read() {
     local how; how=$(sed -n "s|^$1#$2 ||p" "$S/merges" 2>/dev/null)
     case "$how" in
-      lost) echo "HTTP 502 again" > "$ERRF"; return 1 ;;
+      lost|unread) echo "HTTP 502 again" > "$ERRF"; return 1 ;;
       refused|unmade) printf 'h\tdevelopment\tfalse\t\taaaaaaaaaaaaaaaa\n' ;;
-      other) printf 'h\tdevelopment\ttrue\tbbbbbbbbbbbbbbbb\tdddddddddddddddd\n' ;;
+      other|already) printf 'h\tdevelopment\ttrue\tbbbbbbbbbbbbbbbb\tdddddddddddddddd\tada\n' ;;
       *) printf 'h\tdevelopment\ttrue\tbbbbbbbbbbbbbbbb\taaaaaaaaaaaaaaaa\n' ;;
     esac
   }
@@ -288,6 +290,18 @@ mk other "approved app:acme/app#11
 merging .:acme/parent#4
 merged"; echo "acme/app#11 other" > "$LAB/case-other/merges"
 is "it merged meanwhile on another head: not told as this call's, read again" "$(play other | grep merged=)" "merged=. acme/parent#4 bbbbbbbbbbbb"
+
+mk already "approved app:acme/app#11
+merging .:acme/parent#4
+merged"; echo "acme/app#11 already" > "$LAB/case-already/merges"
+is "…the call itself ends well: the same, and whose it is" "$(play already | grep -E '^(merged|other)=')" "other=app acme/app#11 dddddddddddd ada
+merged=. acme/parent#4 bbbbbbbbbbbb"
+
+mk endswell "approved app:acme/app#11"; echo "acme/app#11 unread" > "$LAB/case-endswell/merges"
+is "the call ends well and the PR can't be read back: unknown, named, never told as merged" "$(play endswell)" "key=XX-5
+unanswered=merge acme/app#11 aaaaaaaaaaaa
+error=acme/app#11: the merge call ended well, and whether it went through can't be read (HTTP 502 again), run it again
+exit=4"
 
 mk found "approved app:acme/app#11
 landing .:acme/parent#4

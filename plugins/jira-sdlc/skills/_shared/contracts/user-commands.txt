@@ -14,7 +14,8 @@
 #   merge <KEY>             merge the issue's (or a feature's) PRs in the machine's order, only commits a jsw/review
 #                           success covers, each pinned to its head: the member PRs first (the project's member order),
 #                           the lander with members, the root's PR (the landing PR) last. key=, then
-#                           `merged=<repo> <slug>#<pr> <merge commit, 12 hex>` per PR this call merged, `landed=<the
+#                           `merged=<repo> <slug>#<pr> <merge commit, 12 hex>` per PR this call merged, `other=<repo>
+#                           <slug>#<pr> <head> <who>` per PR somebody else merged instead (repos-merge.txt), `landed=<the
 #                           lander's commit, 12 hex>` or -, once the set has merged advance's did= and `notice=<KEY>
 #                           ready-for-done` lines (JSW-92: ready for Done and a hold released at once), `state=` after
 #                           (merged, or where it stopped). A CI gate still pending on a head stops it there (`ci=pending

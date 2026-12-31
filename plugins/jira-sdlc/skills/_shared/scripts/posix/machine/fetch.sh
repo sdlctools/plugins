@@ -36,7 +36,7 @@ github_name() {
 # made. Anything GitHub or git answered (a refusal, a rejected push, no permission) isn't: those are its own "no", whatever
 # else the text says ("RPC failed; HTTP 403"). A list of words is never whole: a caller whose write can't be undone (the merge)
 # goes by github_no instead, and takes what neither knows for no answer.
-GITHUB_LOST='HTTP (408|5[0-9][0-9])|returned error: (408|5[0-9][0-9])|something went wrong while executing your query'   # a gateway's
+GITHUB_LOST='(HTTP|returned error:|status code:) (408|5[0-9][0-9])|something went wrong while executing your query'   # a gateway's
 GITHUB_LOST="$GITHUB_LOST|error connecting to|could not resolve host|no such host|name resolution|name or service not known|server misbehaving"
 GITHUB_LOST="$GITHUB_LOST|failed to connect|network is unreachable|no route to host|connection (was )?(timed out|reset|refused|closed|lost|force closed)"
 GITHUB_LOST="$GITHUB_LOST|closed (network|idle) connection|connection to .* closed|broken pipe|goaway|stream error|not closed cleanly|(send|recv) failure"
@@ -44,12 +44,21 @@ GITHUB_LOST="$GITHUB_LOST|SSL_ERROR_SYSCALL|SSL_read|(GnuTLS|TLS|SSL) (recv|send
 GITHUB_LOST="$GITHUB_LOST|operation (timed out|too slow)|i/o timeout|timeout awaiting|Client.Timeout|deadline exceeded|request canceled|context canceled"
 GITHUB_LOST="$GITHUB_LOST|unexpected (EOF|disconnect|end of JSON input)|early EOF|: EOF|empty reply from server|hung up unexpectedly|RPC failed"
 github_lost() { ! github_no "$1" && printf '%s\n' "$1" | grep -qiE "$GITHUB_LOST"; }
-# github_no <stderr> — GitHub's own no, in words that only an answer of its has: a GraphQL error, an HTTP 4xx (408 is a
-# gateway's: it waited in vain), or gh's word on a PR that GitHub says isn't mergeable. The call was answered, and not done.
+# github_no <stderr> — GitHub's own no, in words that only an answer of its has: a GraphQL error, an HTTP 4xx, bare too
+# ("non-200 OK status code: 403 Forbidden"; 408 is a gateway's: it waited in vain), gh's word on a PR that GitHub says isn't
+# mergeable, or a push its account has no right to, or that a rule of the repository's forbids. The call was answered, and
+# not done. "Merge already in progress" is no no: an earlier call's merge may go through yet (github_merging).
+GITHUB_NO='GraphQL: |(HTTP|returned error:|status code:) 4[0-9][0-9]|is not mergeable'
+GITHUB_NO="$GITHUB_NO|Permission to [^ ]+ denied|Permission denied \\(publickey|Write access to repository not granted|Authentication failed for"
+GITHUB_NO="$GITHUB_NO|\\[remote rejected\\].*(permission|declined|protected|rule violations|refusing to allow)"
 github_no() {
-  ! printf '%s\n' "$1" | grep -qiE 'HTTP 408|returned error: 408|something went wrong while executing your query' || return 1
-  printf '%s\n' "$1" | grep -qiE 'GraphQL: |HTTP 4[0-9][0-9]|returned error: 4[0-9][0-9]|is not mergeable'
+  ! printf '%s\n' "$1" | grep -qiE '(HTTP|returned error:|status code:) 408|something went wrong while executing your query' || return 1
+  ! github_merging "$1" || return 1
+  printf '%s\n' "$1" | grep -qiE "$GITHUB_NO"
 }
+# github_merging <stderr> — GitHub is merging that pull request already (what it answers to a merge asked for again while the
+# first one, whose answer was a gateway's error, is still under way).
+github_merging() { printf '%s\n' "$1" | grep -qi 'merge already in progress'; }
 
 # fetch_again <a git fetch…> — every fetch of repos.sh, _playground.sh and the machine/ files goes through here. Two
 # fetches of one checkout whose remote moved read the same old ref, and the second to write it loses its lock ("cannot
