@@ -324,6 +324,7 @@ EOF
         mg_fail 1 "$key is $st: $reason" ;;
     esac
   done
+  [ -z "$LAND_TRIED" ] || mg_unread "$key kept moving under every read, and a push of the lander's got no answer"
   mg_fail 1 "$key kept moving under every read: run it again"
 }
 

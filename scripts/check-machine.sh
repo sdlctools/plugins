@@ -3991,6 +3991,12 @@ OUT=$(rp "$MAIN" land XX-5 --role reviewer)
 is "16c. repos.sh land: a push done and unanswered is landed, its commit named" "$(field "$OUT" result) $(field "$OUT" commit | cut -c1-12) $(field "$OUT" exit)" "landed $(ck_h parent) 0"
 lt_world n11 app; ctl merge acme/app 11 >/dev/null; late lost 9 'git * push *:refs/heads/feature/XX-5*'; OUT=$(rp "$MAIN" land XX-5 --role reviewer)
 is "16c. …never answered: unknown, never refused" "$(field "$OUT" result) $(field "$OUT" exit)" "unknown 4"
+lt_world n13 app; ctl merge acme/app 11 >/dev/null; late refused 9 'git * push *:refs/heads/feature/XX-5*'; OUT=$(rp "$MAIN" land XX-5 --role reviewer)
+is "16c. …refused each time: refused" "$(field "$OUT" result) $(field "$OUT" exit)" "refused 1"
+late_off; late lost 1 'git * push *:refs/heads/feature/XX-5*'; late refused 9 'git * push *:refs/heads/feature/XX-5*'; OUT=$(rp "$MAIN" land XX-5 --role reviewer)
+is "16c. …unanswered once, then refused: unknown, the first may still come" "$(field "$OUT" result) $(field "$OUT" exit)" "unknown 4"
+lt_world n14 app; late lost 1 'git * push *:refs/heads/feature/XX-5*'; late refused 19 'git * push *:refs/heads/feature/XX-5*'; ck_go
+is "16c. …the same in a merge: unknown, the member named" "$(field "$OUT" exit) $(ck_merges) $(field "$OUT" unanswered | cut -d' ' -f1,2)" "4 acme/app#11 land acme/parent"
 lt_world n12 app; ctl merge acme/app 11 >/dev/null; late lost 1 'git * push *refs/jsw/lock/landing*'; OUT=$(rp "$MAIN" land XX-5 --role reviewer)
 is "16c. …no answer about the lock: unknown" "$(field "$OUT" result) $(field "$OUT" exit)" "unknown 4"
 late lost 1 'git * push *refs/jsw/lock/XX-5*'; OUT=$(rp "$MAIN" advance XX-5 --role executor)

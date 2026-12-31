@@ -15,7 +15,8 @@
 #       Landings run one at a time per project (refs/jsw/lock/landing, machine/lock.sh). A single repo has nothing
 #       to land: its PR's merge is the landing.
 #       Prints result= (landed, nothing, refused, unknown), key=, branch=, commit=, members=, pr=, record= (landed), reason=;
-#       exit 0 landed or nothing to do, 1 refused, 4 an unknown read (nothing written): contracts/repos-land.txt.
+#       exit 0 landed or nothing to do, 1 refused, 4 an unknown read (nothing written), or a write of the lander's that got
+#       no answer (JSW-179: run it again, it reads first): contracts/repos-land.txt.
 #
 #   land --check --commit <sha>
 #       Is <sha> (in the root) a lander commit, by the rule? Its subject is `<KEY>: land <members>`; it has one parent,
