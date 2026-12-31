@@ -3753,6 +3753,9 @@ for f in filtered plain; do
   ctl set acme/app runs_fail "$f"; ck_go
   is "15. the $f list can't be read: unknown, nothing merged" "$(field "$OUT" exit) $(ck_merges); $(ck_err | grep -c 'Bad Gateway')" "4 ; 1"
 done
+ck_world k24 app; ctl run acme/parent "$H4" contracts.yml completed success; ctl set acme/app runs_fail garbled; ck_go   # it
+# read as no word at all before JSW-178, and nothing held the merge
+is "15. an answer that is no list of runs: unknown, nothing merged" "$(field "$OUT" exit) $(ck_merges); $(ck_err | grep -c 'answered no list of runs')" "4 ; 1"
 ck_world k20 app; HA=$(tip app "$B5")
 python3 - "$FAKE_STATE/gh.json" "acme/app@$HA" <<'PY'
 import json, sys   # 101 runs of this head, all green: one page can't hold them

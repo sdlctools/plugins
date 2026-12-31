@@ -14,7 +14,8 @@ Three entry points, one state directory ($FAKE_STATE):
                                           head's, newest first), as contracts/gh.txt says the two are read; the
                                           repo's switches `runs_count` (the filtered list answers this count and no
                                           run, as on 25 December), `runs_extra` (its count is this much above its
-                                          runs), `runs_fail` (filtered or plain: that read fails), `api -X POST
+                                          runs), `runs_fail` (filtered or plain: that read fails;
+                                          garbled: both answer a page that is no JSON), `api -X POST
                                           repos/<slug>/statuses/<sha> -f …` (record review's post: the status as
                                           GitHub answers it, kept hidden from reads while the repo's `stale`
                                           switch is on, as GitHub can answer the old one right after a write);
@@ -287,6 +288,9 @@ def gh_main(args):
         log(f"gh {slug} runs" if sha else f"gh {slug} all-runs")
         st = gh_state()
         repo = st["repos"].get(slug) or {}
+        if repo.get("runs_fail") == "garbled":   # an answer that is no JSON, and no error
+            print("<html>Unicorn!</html>")
+            return 0
         if repo.get("runs_fail") == which:
             print("gh: Bad Gateway (HTTP 502)", file=sys.stderr)
             return 1
