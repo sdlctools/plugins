@@ -13,7 +13,11 @@
 #         merged              nothing to do: said, exit 0 (a re-run)
 #         anything else       refused, nothing merged: a head no jsw/review success covers is named
 #       A CI gate (JST_CI_REQUIRED, JST_CI_REQUIRED_FEATURES) pending on a head: stopped there, "merge again once it
-#       passes". A story's merge is its Land: --land, never a plain merge.
+#       passes"; a required workflow with no run yet is named as not started. What GitHub can't tell yet of a head
+#       (contracts/gh.txt) waits the same way, and before the first merge of a set it holds every PR of the set back,
+#       the workspace's head included. The workspace's checks named in JST_CI_AFTER_LAND hold no member back; they are
+#       judged on the lander's commit, before the workspace's PR merges (JSW-178). A story's merge is its Land: --land,
+#       never a plain merge.
 #       --land (user.sh land <STORY>): the story's Land: R5 first when development moved under its open PRs (land_r5, in
 #       every layout: a single repo's Land takes JST_STORY_QA_ON_REFRESH=hold's hold too, item 251), then its QA gate
 #       (JST_QA: passed, the override, failed but reported, or off) and its approval, then as merge. A Land that has merged
@@ -33,7 +37,8 @@
 # whose answer was lost). What merged before a refusal is listed. Once every PR of the set has merged, as GitHub says, a
 # read that fails is no refusal: state=merged, exit 0, with after= if advance fails too. A CI gate that
 # stopped it says ci=pending|red <slug>#<n> <head, 12 hex> before its error= (the app's CI wait reads the field, never
-# the reason). A refusal after this call's lander committed says landed=<it> before its error= too (review run 575).
+# the reason), and under it unstarted=<slug>#<n> <workflows> when they have no run at all on that head (JSW-178). A
+# refusal after this call's lander committed says landed=<it> before its error= too (review run 575).
 #
 # contract: repos-merge (contracts/repos-merge.txt): the app's landing runs it, read by jira-sdlc-web core/landing.py.
 # Two entries (JSW-92, D16 holds: every merge traces to the user's decision), both checked by repos.sh's guard before
@@ -145,8 +150,23 @@ mg_merge_one() {
   [ "$(printf '%s' "$pr" | cut -f3)" = true ] && [ "$(printf '%s' "$pr" | cut -f4)" != "" ]
 }
 
+# mg_waits <slug> <n> <head, 12 hex> <the decision's row for it, JSON> — a head whose CI isn't finished stops the merge:
+# ci=pending, the required workflows with no run on it yet (unstarted=), and why; exits
+mg_waits() {
+  local un no said names
+  names='. // [] | if length < 2 then join("") else (.[:-1] | join(", ")) + " and " + .[-1] end'
+  un=$(printf '%s' "$4" | jq -r '(.ci_not.unstarted // []) | join(" ")')
+  no=$(printf '%s' "$4" | jq -r "(.ci_not.untold) | $names")
+  said=$(printf '%s' "$4" | jq -r "(.ci_not.unstarted) | $names")
+  printf 'ci=pending %s#%s %s\n' "$1" "$2" "$3"
+  [ -z "$un" ] || printf 'unstarted=%s#%s %s\n' "$1" "$2" "$un"
+  if [ -n "$no" ]; then mg_fail 1 "$OPT_KEY: GitHub can't tell yet what $1#$2's CI reads on $3 ($no): merge again once it can (user.sh merge $OPT_KEY)"; fi
+  if [ -n "$un" ]; then mg_fail 1 "$OPT_KEY: $1#$2's CI hasn't started on $3 ($said): merge again once it passes; if it doesn't start within a few minutes, close the pull request on GitHub and open it again: the approval stays on the commit (user.sh merge $OPT_KEY)"; fi
+  mg_fail 1 "$OPT_KEY: $1#$2's CI is still running on $3: merge again once it passes (user.sh merge $OPT_KEY)"
+}
+
 v_merge() {
-  local key="$OPT_KEY" round u st ac who code kind reason rows r repo slug n head rv ci done_any="" qa="-" lander rc why all
+  local key="$OPT_KEY" round u st ac who code kind reason rows r row repo slug n head rv ci done_any="" qa="-" lander rc why all
   [ -n "${JSW_USER_SH:-}" ] || [ -n "${JSW_ENTRY:-}" ] || die_usage "merge is the user's: user.sh merge $key"   # repos.sh's guard said it first
   mc_requires; mc_scratch
   if [ -n "$OPT_LANDFLAG" ]; then printf 'story=%s\n' "$key"; else printf 'key=%s\n' "$key"; fi
@@ -225,17 +245,29 @@ v_merge() {
                | (map(select(.role == "member")) | if length > 0 then . else empty end) // map(select(.role == "root"))
                | .[] | [.repo, .slug, (.n | tostring), .head] | @tsv' "$MC_DIR/facts.json")
         [ -n "$rows" ] || mg_fail 1 "$key is $st, and no PR of it is open: $reason"
+        # Before the first merge of a set, what GitHub can't tell yet on any open head of it holds them all back, the
+        # workspace's too (a red one told after the members merged would leave the set half merged); a check judged after
+        # the land (after-land) doesn't, whatever it reads now
+        if [ "$st" = approved ]; then
+          r=$(printf '%s' "$u" | jq -c '[.rows[] | select(.state == "OPEN" and .ci == "pending" and ((.ci_not.untold // []) | length) > 0)] | first // empty')
+          [ -z "$r" ] || mg_waits "$(printf '%s' "$r" | jq -r .slug)" "$(printf '%s' "$r" | jq -r .pr)" "$(printf '%s' "$r" | jq -r .head)" "$r"
+        fi
         mlock_take landing || mg_fail 1 "$MLOCK_ERR"
         all=1   # the root's PR merges last, once no member's is open: after it, the set has merged
         while IFS=$'\t' read -r repo slug n head; do
           [ -n "$repo" ] || continue
           # the decision's own row for it: its review covers this head, its CI isn't pending
-          r=$(printf '%s' "$u" | jq -r --arg r "$repo" '[.rows[] | select(.repo == $r)] | first // {} | "\(.review // "-") \(.ci // "-") \(.head // "-")"')
-          rv=${r%% *}; ci=$(printf '%s' "$r" | cut -d' ' -f2)
+          row=$(printf '%s' "$u" | jq -c --arg r "$repo" '[.rows[] | select(.repo == $r)] | first // {}')
+          rv=$(printf '%s' "$row" | jq -r '.review // "-"'); ci=$(printf '%s' "$row" | jq -r '.ci // "-"')
           [ "$rv" = success ] || mg_fail 1 "$key: no jsw/review success covers $slug#$n's head ${head:0:12}: review it first"
           case "$ci" in
-            pending) printf 'ci=pending %s#%s %s\n' "$slug" "$n" "${head:0:12}"; mg_fail 1 "$key: $slug#$n's CI is still running on ${head:0:12}: merge again once it passes (user.sh merge $key)" ;;
+            pending) mg_waits "$slug" "$n" "${head:0:12}" "$row" ;;
             red)     printf 'ci=red %s#%s %s\n' "$slug" "$n" "${head:0:12}"; mg_fail 1 "$key: $slug#$n's CI failed on ${head:0:12}: fix it first" ;;
+            green) ;;
+            # -: no gate is declared for it, or (never a pass) one is and this read has no answer of it
+            -)       [ "$(printf '%s' "$row" | jq -r '.gate == true')" = false ] || mg_unread "$slug#$n's CI wasn't read" ;;
+            # after-land is a reading of a PR that waits for others, never of one merging now; no other word is a pass
+            *)       mg_fail 1 "$key: $slug#$n's CI reads '$ci' on ${head:0:12}, which merges nothing: run it again" ;;
           esac
           mg_merge_one "$repo" "$slug" "$n" "$head" || mg_fail $? "$MG_ERR"
           why=$(land_pr_read "$slug" "$n")

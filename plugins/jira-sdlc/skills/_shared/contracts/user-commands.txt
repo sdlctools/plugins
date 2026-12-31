@@ -18,8 +18,10 @@
 #                           lander's commit, 12 hex>` or -, once the set has merged advance's did= and `notice=<KEY>
 #                           ready-for-done` lines (JSW-92: ready for Done and a hold released at once), `state=` after
 #                           (merged, or where it stopped). A CI gate still pending on a head stops it there (`ci=pending
-#                           <slug>#<n> <head>` before its error=, then landed= when this call's lander committed): merge
-#                           again once it passes. A story is refused: its
+#                           <slug>#<n> <head>` before its error=, with `unstarted=<slug>#<n> <workflow>…` when those have
+#                           no run on it yet, then landed= when this call's lander committed): merge again once it
+#                           passes. The workspace's checks named in JST_CI_AFTER_LAND hold no member back; they are
+#                           judged on the lander's commit (JSW-178). A story is refused: its
 #                           merge is its Land. The app's landing runs the same merge through its own entry
 #                           (JSW_ENTRY, confirmed by the app): contracts/user-entry.txt, repos-merge.txt.
 #   land <STORY>            the story's Land: R5's refresh first when development moved under its open PRs (in every

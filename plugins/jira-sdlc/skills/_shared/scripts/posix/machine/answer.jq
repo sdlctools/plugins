@@ -161,7 +161,14 @@ import "rules/refresh" as $refresh {search: "./"};
       ([ "key=\($A.key)", "kind=\($A.kind)", "story=\($A.story)", "branch=\($A.branch)", "base=\($A.base)",
          "state=\($A.state)", "action=\($A.action)", "who=\($A.who)", "code=\($A.code)", "from=\($A.from)",
          "refresh=\($A.refresh)", "behind=\($A.behind)", "blocked_by=\($A.blocked_by)", "notice=\($A.notice)",
-         "reason=\($A.reason)", "repo\tslug\tpr\tstate\tbase\thead\treview\tci" ]
+         "reason=\($A.reason)" ]
+       # the checks the ci column can't tell apart (JSW-178), a line per open PR and why: the workflows judged after the
+       # land, those that never started, those GitHub can't tell yet
+       + [$A.rows[] | . as $r | (.ci_not // {}) as $n
+          | (if .ci == "after-land" then {k: "after-land", v: ([$n[][]] | unique)}
+             elif .ci == "pending" then ({k: "unstarted", v: ($n.unstarted // [])}, {k: "untold", v: ($n.untold // [])}) else empty end)
+          | select((.v | length) > 0) | "checks=\($r.slug)#\($r.pr) \(.k) \(.v | join(" "))"]
+       + [ "repo\tslug\tpr\tstate\tbase\thead\treview\tci" ]
        + [$A.rows[] | [.repo, .slug, .pr, .state, .base, .head, .review, .ci] | join("\t")]
        + ["exit=\($A.exit)"]) | join("\n")
     else   # story

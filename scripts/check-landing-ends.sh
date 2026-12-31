@@ -157,7 +157,7 @@ play() (   # play <case> — v_merge on S's script; its output, then exit=<code>
     local st=${MC_READ%% *} why="as played"; [ "$st" != unknown ] || why=${MC_READ#unknown }
     jq -c --arg st "$st" --arg why "$why" '{state: $st, reason: $why, code: "-"}
       + (if $st == "approved" or $st == "merging" then {action: "merge", who: "user"} else {action: "-", who: "-"} end)
-      + {rows: [.repos[] | {repo: .repo, review: "success", ci: "success", head: "aaaaaaaaaaaa"}]}' "$MC_DIR/facts.json"
+      + {rows: [.repos[] | {repo: .repo, review: "success", ci: "green", head: "aaaaaaaaaaaa"}]}' "$MC_DIR/facts.json"
   }
   land_act() { LAND_C=cccccccccccccccc; echo land >> "$S/log"; L_REASON=$(cat "$S/lander" 2>/dev/null); [ -z "$L_REASON" ] || { LAND_C=""; return 4; }; }
   land_pr_read() {

@@ -1,6 +1,6 @@
 {
  "about": "Fixtures for the story machine's decide, machine/answer.jq (scripts/check-machine.sh; every rule of machine/rules/*.json chosen by one): a case's facts are its base, patched by `prelude + patch` (jq); expect names fields of decide's answer — the issue's, or with at: the story read's (story) or a feature's (its key). order_free: the adjacent rule pairs no input tells apart, each with its reason (check-machine 2d: every other adjacent pair is pinned by a fixture whose answer changes when the two swap).",
- "prelude": "def R($r): .repos[] | select(.repo == $r);\ndef pr($r; $n; $st; $head; $base; $key): (R($r) | .prs) += [{number: $n, state: $st, head: $head, base: $base, key: $key, cross: false,\n  head_oid: \"h\\($n)\", last_oid: \"h\\($n)\", merge_oid: (if $st == \"MERGED\" then \"m\\($n)\" else null end), review: null,\n  reach: (if $st == \"MERGED\" then \"yes\" else null end), landed: (if $st == \"MERGED\" then \"yes\" else null end), ci: null}];\ndef P($r; $n): R($r) | .prs[] | select(.number == $n);\ndef set($r; $n; $f; $v): (P($r; $n) | .[$f]) = $v;\ndef approve($r; $n): (P($r; $n) | .review) = {state: \"success\", description: \"v1 approved · reviewer · run app:1\", creator: \"bot\", created: \"\"};\ndef reject($r; $n): (P($r; $n) | .review) = {state: \"failure\", description: \"v1 changes requested · reviewer · run app:1\", creator: \"bot\", created: \"\"};\ndef br($r; $name; $key; $result): (R($r) | .branches) += [{name: $name, key: $key, tip: \"t\", base: \"x\", ahead: 1,\n  merge: {result: $result, files: \"README.md\", sensitive: \"-\", recipe: \"-\"}, vs_dev: null}];\ndef fbr($r; $k; $result): br($r; \"feature/\\($k)-f\"; $k; $result);\ndef merged_f($k; $n): pr(\"app\"; $n; \"MERGED\"; \"feature/\\($k)-f\"; \"feature/XX-40-the-story\"; $k);\ndef open_f($k; $n): pr(\"app\"; $n; \"OPEN\"; \"feature/\\($k)-f\"; \"feature/XX-40-the-story\"; $k) | fbr(\"app\"; $k; \"clean\");\ndef all_merged: merged_f(\"XX-41\"; 12) | merged_f(\"XX-42\"; 13) | merged_f(\"XX-43\"; 14);\ndef J($k; $f; $v): (.jira.issues[] | select(.key == $k) | .[$f]) = $v;\ndef addissue($k; $summary): .jira.issues += [{key: $k, summary: $summary, type: \"Subtask\", subtask: true, parent: \"XX-40\", parent_type: \"Story\", status: \"To Do\", done: false, blocked_by: []}];\ndef qa($st; $d): (.repos[] | .story_qa) = {state: $st, description: $d, creator: \"bot\"};\ndef storypr($n; $st): pr(\"app\"; $n; $st; \"feature/XX-40-the-story\"; \"development\"; \"XX-40\") | pr(\".\"; $n + 1; $st; \"feature/XX-40-the-story\"; \"development\"; \"XX-40\");\ndef mbr: fbr(\".\"; \"XX-5\"; \"clean\") | (R(\".\") | .branches[-1].ahead) = 0 | fbr(\"app\"; \"XX-5\"; \"clean\") | fbr(\"server\"; \"XX-5\"; \"clean\");\ndef rootwork: (R(\".\") | .branches[-1].ahead) = 2;\ndef lander($n; $base; $moves): (P(\".\"; $n) | .lander) = {chain: [{sha: \"l\\($n)\", key: \"XX-5\", moves: $moves, base: []}], covers: \"c\\($n)\", base: $base, review: null};",
+ "prelude": "def R($r): .repos[] | select(.repo == $r);\ndef pr($r; $n; $st; $head; $base; $key): (R($r) | .prs) += [{number: $n, state: $st, head: $head, base: $base, key: $key, cross: false,\n  head_oid: \"h\\($n)\", last_oid: \"h\\($n)\", merge_oid: (if $st == \"MERGED\" then \"m\\($n)\" else null end), review: null,\n  reach: (if $st == \"MERGED\" then \"yes\" else null end), landed: (if $st == \"MERGED\" then \"yes\" else null end), ci: null}];\ndef P($r; $n): R($r) | .prs[] | select(.number == $n);\ndef set($r; $n; $f; $v): (P($r; $n) | .[$f]) = $v;\ndef approve($r; $n): (P($r; $n) | .review) = {state: \"success\", description: \"v1 approved · reviewer · run app:1\", creator: \"bot\", created: \"\"};\ndef reject($r; $n): (P($r; $n) | .review) = {state: \"failure\", description: \"v1 changes requested · reviewer · run app:1\", creator: \"bot\", created: \"\"};\ndef br($r; $name; $key; $result): (R($r) | .branches) += [{name: $name, key: $key, tip: \"t\", base: \"x\", ahead: 1,\n  merge: {result: $result, files: \"README.md\", sensitive: \"-\", recipe: \"-\"}, vs_dev: null}];\ndef fbr($r; $k; $result): br($r; \"feature/\\($k)-f\"; $k; $result);\ndef merged_f($k; $n): pr(\"app\"; $n; \"MERGED\"; \"feature/\\($k)-f\"; \"feature/XX-40-the-story\"; $k);\ndef open_f($k; $n): pr(\"app\"; $n; \"OPEN\"; \"feature/\\($k)-f\"; \"feature/XX-40-the-story\"; $k) | fbr(\"app\"; $k; \"clean\");\ndef all_merged: merged_f(\"XX-41\"; 12) | merged_f(\"XX-42\"; 13) | merged_f(\"XX-43\"; 14);\ndef J($k; $f; $v): (.jira.issues[] | select(.key == $k) | .[$f]) = $v;\ndef addissue($k; $summary): .jira.issues += [{key: $k, summary: $summary, type: \"Subtask\", subtask: true, parent: \"XX-40\", parent_type: \"Story\", status: \"To Do\", done: false, blocked_by: []}];\ndef qa($st; $d): (.repos[] | .story_qa) = {state: $st, description: $d, creator: \"bot\"};\ndef storypr($n; $st): pr(\"app\"; $n; $st; \"feature/XX-40-the-story\"; \"development\"; \"XX-40\") | pr(\".\"; $n + 1; $st; \"feature/XX-40-the-story\"; \"development\"; \"XX-40\");\ndef mbr: fbr(\".\"; \"XX-5\"; \"clean\") | (R(\".\") | .branches[-1].ahead) = 0 | fbr(\"app\"; \"XX-5\"; \"clean\") | fbr(\"server\"; \"XX-5\"; \"clean\");\ndef rootwork: (R(\".\") | .branches[-1].ahead) = 2;\ndef lander($n; $base; $moves): (P(\".\"; $n) | .lander) = {chain: [{sha: \"l\\($n)\", key: \"XX-5\", moves: $moves, base: []}], covers: \"c\\($n)\", base: $base, review: null};\ndef ciw($r; $n; $v; $not): set($r; $n; \"ci\"; $v) | set($r; $n; \"ci_not\"; ({red: [], running: [], unstarted: [], untold: []} + $not));\ndef after($names): (R(\".\") | .ci_after) = $names | (.repos[] | .ci_declared) = true;\ndef pair: fbr(\".\"; \"XX-5\"; \"clean\") | rootwork | fbr(\"app\"; \"XX-5\"; \"clean\") | pr(\"app\"; 11; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | approve(\"app\"; 11) | ciw(\"app\"; 11; \"green\"; {})\n  | pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | approve(\".\"; 4);\ndef merged_app: (P(\"app\"; 11) | .state) = \"MERGED\" | (P(\"app\"; 11) | .merge_oid) = \"m11\" | set(\"app\"; 11; \"reach\"; \"yes\") | set(\"app\"; 11; \"landed\"; \"no\") | set(\"app\"; 11; \"staged\"; \"no\");",
  "bases": {
   "single": {
    "key": "XX-5",
@@ -2133,6 +2133,185 @@
     "action": "refresh",
     "who": "user",
     "reason": "the story's PR is open and development moved: its Land refreshes it first (R5: user.sh land XX-40)"
+   }
+  },
+  {
+   "name": "JSW-178, 12 December (JSW-124): the members approved and green, the workspace's declared check red: approved, judged after the land",
+   "base": "members",
+   "patch": "pair | after([\"contracts.yml\"]) | ciw(\".\"; 4; \"red\"; {red: [\"contracts.yml\"]})",
+   "expect": {
+    "state": "approved",
+    "action": "merge",
+    "who": "user",
+    "reason": "a jsw/review success covers every head: merge app#11, then land, then merge parent#4 last; contracts.yml on parent#4 is judged once the members' commits are on it"
+   }
+  },
+  {
+   "name": "JSW-178: the declared check still running before the merge: neither red nor pending",
+   "base": "members",
+   "patch": "pair | after([\"contracts.yml\"]) | ciw(\".\"; 4; \"pending\"; {running: [\"contracts.yml\"]})",
+   "expect": {
+    "state": "approved",
+    "action": "merge",
+    "who": "user",
+    "reason": "a jsw/review success covers every head: merge app#11, then land, then merge parent#4 last; contracts.yml on parent#4 is judged once the members' commits are on it"
+   }
+  },
+  {
+   "name": "JSW-178: nothing declared after-land: the workspace's red is red, as before",
+   "base": "members",
+   "patch": "pair | after([]) | ciw(\".\"; 4; \"red\"; {red: [\"contracts.yml\"]})",
+   "expect": {
+    "state": "in-progress",
+    "action": "execute",
+    "who": "model",
+    "reason": "approved, but CI is red on parent#4 (contracts.yml): fix it"
+   }
+  },
+  {
+   "name": "JSW-178: another workspace check red beside the declared one: red",
+   "base": "members",
+   "patch": "pair | after([\"contracts.yml\"]) | ciw(\".\"; 4; \"red\"; {red: [\"contracts.yml\", \"lint.yml\"]})",
+   "expect": {
+    "state": "in-progress",
+    "action": "execute",
+    "reason": "approved, but CI is red on parent#4 (contracts.yml and lint.yml): fix it"
+   }
+  },
+  {
+   "name": "JSW-178: another workspace check not green yet beside the declared red one: the red counts",
+   "base": "members",
+   "patch": "pair | after([\"contracts.yml\"]) | ciw(\".\"; 4; \"red\"; {red: [\"contracts.yml\"], running: [\"lint.yml\"]})",
+   "expect": {
+    "state": "in-progress",
+    "action": "execute"
+   }
+  },
+  {
+   "name": "JSW-178: a member's red is never after-land, its check named there or not",
+   "base": "members",
+   "patch": "pair | after([\"contracts.yml\", \"ci.yml\"]) | (R(\"app\") | .ci_after) = [\"ci.yml\"] | ciw(\"app\"; 11; \"red\"; {red: [\"ci.yml\"]}) | ciw(\".\"; 4; \"red\"; {red: [\"contracts.yml\"]})",
+   "expect": {
+    "state": "in-progress",
+    "action": "execute",
+    "who": "model",
+    "reason": "approved, but CI is red on app#11 (ci.yml): fix it"
+   }
+  },
+  {
+   "name": "JSW-178: a red whose workflows aren't told is never after-land",
+   "base": "members",
+   "patch": "pair | after([\"contracts.yml\"]) | set(\".\"; 4; \"ci\"; \"red\")",
+   "expect": {
+    "state": "in-progress",
+    "action": "execute",
+    "who": "model"
+   }
+  },
+  {
+   "name": "JSW-178: the declared check red on an issue that touches no member: a real red",
+   "base": "members",
+   "patch": "fbr(\".\"; \"XX-5\"; \"clean\") | pr(\".\"; 4; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | approve(\".\"; 4) | after([\"contracts.yml\"]) | ciw(\".\"; 4; \"red\"; {red: [\"contracts.yml\"]})",
+   "expect": {
+    "state": "in-progress",
+    "action": "execute",
+    "who": "model"
+   }
+  },
+  {
+   "name": "JSW-178: one member merged, the other open, the declared check red: merging, the user's (merging-red stopped it)",
+   "base": "members",
+   "patch": "pair | fbr(\"server\"; \"XX-5\"; \"clean\") | pr(\"server\"; 7; \"OPEN\"; \"feature/XX-5-f\"; \"development\"; \"XX-5\") | approve(\"server\"; 7) | ciw(\"server\"; 7; \"green\"; {}) | merged_app | after([\"contracts.yml\"]) | ciw(\".\"; 4; \"red\"; {red: [\"contracts.yml\"]})",
+   "expect": {
+    "state": "merging",
+    "action": "merge",
+    "who": "user",
+    "reason": "app#11 merged: merge server#7, then land, then merge parent#4 last; contracts.yml on parent#4 is judged once the members' commits are on it"
+   }
+  },
+  {
+   "name": "JSW-178: every member merged, the pointers not landed, the declared check red: the lander's",
+   "base": "members",
+   "patch": "pair | merged_app | after([\"contracts.yml\"]) | ciw(\".\"; 4; \"red\"; {red: [\"contracts.yml\"]})",
+   "expect": {
+    "state": "landing",
+    "action": "land",
+    "who": "script"
+   }
+  },
+  {
+   "name": "JSW-178: red again on the lander's commit: it counts there",
+   "base": "members",
+   "patch": "pair | merged_app | set(\"app\"; 11; \"staged\"; \"yes\") | lander(4; false; {app: \"m11\"}) | after([\"contracts.yml\"]) | ciw(\".\"; 4; \"red\"; {red: [\"contracts.yml\"]})",
+   "expect": {
+    "state": "merging",
+    "action": "execute",
+    "who": "model",
+    "reason": "app#11 merged, their pointers on parent#4: merge it last; CI is red on parent#4 (contracts.yml): fix it first"
+   }
+  },
+  {
+   "name": "JSW-178: the member's commit on the base already (another landing's), nothing left to land: the declared red counts",
+   "base": "members",
+   "patch": "pair | merged_app | set(\"app\"; 11; \"landed\"; \"yes\") | after([\"contracts.yml\"]) | ciw(\".\"; 4; \"red\"; {red: [\"contracts.yml\"]})",
+   "expect": {
+    "state": "merging",
+    "action": "execute",
+    "who": "model"
+   }
+  },
+  {
+   "name": "JSW-178: an approval kept over a clean refresh, the declared check red: not refresh-broke-gates",
+   "base": "members",
+   "patch": "pair | after([\"contracts.yml\"]) | ciw(\".\"; 4; \"red\"; {red: [\"contracts.yml\"]}) | (P(\".\"; 4) | .review.description) += \" · kept over a clean refresh of 0123456789ab\" | set(\".\"; 4; \"kept\"; {of: \"0123456789ab\", ok: true, why: \"\"})",
+   "expect": {
+    "state": "approved",
+    "action": "merge",
+    "who": "user",
+    "code": "-"
+   }
+  },
+  {
+   "name": "JSW-178: more than one page on the workspace's head is unknown, whatever is declared",
+   "base": "members",
+   "patch": "pair | after([\"contracts.yml\"]) | set(\".\"; 4; \"ci\"; \"unknown 101 runs, more than one page\")",
+   "expect": {
+    "state": "unknown",
+    "action": "retry",
+    "exit": 4
+   }
+  },
+  {
+   "name": "JSW-178, 25 December (JSW-165): the landing PR's check green in the plain list: merge it last",
+   "base": "members",
+   "patch": "pair | merged_app | set(\"app\"; 11; \"staged\"; \"yes\") | lander(4; false; {app: \"m11\"}) | after([\"contracts.yml\"]) | ciw(\".\"; 4; \"green\"; {})",
+   "expect": {
+    "state": "merging",
+    "action": "merge",
+    "who": "user",
+    "reason": "app#11 merged, their pointers on parent#4: merge it last"
+   }
+  },
+  {
+   "name": "JSW-178: what GitHub can't tell yet is waited for, said so",
+   "base": "members",
+   "patch": "pair | after([\"contracts.yml\"]) | ciw(\"app\"; 11; \"pending\"; {untold: [\"ci.yml\"]}) | ciw(\".\"; 4; \"green\"; {})",
+   "expect": {
+    "state": "approved",
+    "action": "merge",
+    "who": "user",
+    "reason": "a jsw/review success covers every head: merge app#11, then land, then merge parent#4 last; CI pending on app#11 (ci.yml: GitHub can't tell yet): merge once it's green"
+   }
+  },
+  {
+   "name": "JSW-178: a check that never started is waited for, said so",
+   "base": "members",
+   "patch": "pair | after([\"contracts.yml\"]) | ciw(\"app\"; 11; \"pending\"; {running: [\"ci.yml\"], unstarted: [\"lint.yml\"]}) | ciw(\".\"; 4; \"green\"; {})",
+   "expect": {
+    "state": "approved",
+    "action": "merge",
+    "who": "user",
+    "reason": "a jsw/review success covers every head: merge app#11, then land, then merge parent#4 last; CI pending on app#11 (ci.yml, lint.yml not started): merge once it's green"
    }
   }
  ],

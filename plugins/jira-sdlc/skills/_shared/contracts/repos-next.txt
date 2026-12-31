@@ -5,17 +5,24 @@
 # checked-by: scripts/check-machine.sh
 # what: `repos.sh next <KEY> --role <role>` (stories-spec.md §5, §6, §12): one issue's state and its next action, for
 # every kind of issue, read in full every time (one Jira search, one GraphQL query and one fetch per repo, an Actions
-# read per open head a declared CI gate rules on). Key=value lines, in this order: key, kind (single, feature or story;
+# read per open head a declared CI gate rules on, a second one when the first leaves something open: gh.txt). Key=value
+# lines, in this order: key, kind (single, feature or story;
 # - when Jira couldn't say), story (a feature's story, else -), branch (- when none), base, state, action, who, code,
 # from, refresh (eager or at-gates), behind (yes or no: what a refresh would bring in, a member against the commit its
 # parent's workspace records for it, JSW-89; - with no branch, and once landing, merged or unknown),
 # blocked_by (what it waits for, comma-separated, else -: the features it depends on, an issue outside the story it
 # depends on, or the story itself while it has no branch), notice (ready-for-done, else -), reason (one line for a
-# person, never parsed); then every repo of the set as TSV after its header, `repo slug pr state base head review
+# person, never parsed); then, only when there is something to tell (JSW-178), `checks=<slug>#<n> <why> <workflow>…`, one
+# line per open PR and why, what the ci column can't say of its checks: after-land (the workflows judged after the land),
+# unstarted (they have no run on the head yet) or untold (GitHub can't tell yet: gh.txt); then every repo of the set as
+# TSV after its header, `repo slug pr state base head review
 # ci`: pr and state the PR the state reads (the open one, else the newest merged, else the newest closed; none, or
 # error when the repo couldn't be read), head its head commit (12 hex), review the jsw/review status on it (success,
-# failure, none, invalid), ci the CI gate's reading of an open head (green, pending, red; - when no CI is declared for
-# it, and on a merged or closed PR).
+# failure, none, invalid), ci the CI gate's reading of an open head (green, pending, red, after-land; - when no CI is
+# declared for it, and on a merged or closed PR). after-land (JSW-178): the workspace's own PR, whose every check that
+# isn't green is one JST_CI_AFTER_LAND names (it says something about the recorded pair of members only), while a member
+# PR of the set is open or a merged one's commit is still to land: neither red nor pending, and never a pass: from the
+# lander's commit on it reads as any other check, and the workspace's PR merges only when it is green there.
 # state: layer 1 (§6): ready, in-progress, in-review, approved, merging, landing, merged, conflict, stopped, unknown,
 # and blocked for a feature; a story shows layer 2 (§9: planned, collecting, refresh, qa, failed, stopped) until its
 # QA gate is passed, then its own branch's layer-1 state. Precedence when several apply: unknown > stopped > blocked >
@@ -312,3 +319,25 @@ exit=0
 === not-an-issue
 error=Jira has no issue XX-404
 exit=1
+
+=== single-after-land
+key=XX-5
+kind=single
+story=-
+branch=feature/XX-5-the-fix
+base=development
+state=approved
+action=merge
+who=user
+code=-
+from=-
+refresh=at-gates
+behind=no
+blocked_by=-
+notice=-
+reason=a jsw/review success covers every head: merge app#11, then land, then merge parent#4 last; contracts.yml on parent#4 is judged once the members' commits are on it
+checks=acme/parent#4 after-land contracts.yml
+repo	slug	pr	state	base	head	review	ci
+.	acme/parent	4	OPEN	development	456789abcdef	success	after-land
+app	acme/app	11	OPEN	development	0123456789ab	success	green
+exit=0

@@ -36,7 +36,7 @@ BASH32=""; [ "${1:-}" = --bash32 ] && BASH32=1
 # --sweep [<name>…]: section 9 alone, the failure sweep: every sweep, or those named (feature-next, feature-refresh,
 # feature-advance, story-next, story-refresh, land, land-reland, create, land-hold, qa, findings, fixes; JSW-91's
 # hold-end, advance-jira, user-merge, user-land: the hold ended by the next landing, advance's Jira reconcile, user.sh;
-# cut: repos.sh cut on the machine's answer, JSW-93). CI runs them as their own job, one per name; SWEEP_SHARD=k/n
+# cut: repos.sh cut on the machine's answer, JSW-93; ci: a head's checks read from both of GitHub's lists, JSW-178). CI runs them as their own job, one per name; SWEEP_SHARD=k/n
 # runs every nth call only (the long sweeps are split across jobs). A name nobody declared exits 2, naming it (JSW-112).
 # Every declared case of a name asked for (each named one, or every one) not reached fails the run, naming it, and so
 # does a case reached but not declared, or reached twice; a shard counts as having run a case once it reaches its line.
@@ -76,6 +76,8 @@ findings: record finding (a comment on the story)
 findings: dismiss (the user's, on the story)
 fixes: fixes (a failed round's fixes feature, its findings taken)
 fixes: fixes --part 2 (a later part of a confirmed round, the findings part 1 left)
+ci: next with a member open, the workspace's check red and after-land, its own list short (JSW-178)
+ci: user.sh merge of the landing PR, its run only in GitHub's plain list (JSW-178)
 cut: cut with members, a merged feature (refused)
 cut: cut with members, a ready feature (its branch, its worktree, the story's members)
 CASES
@@ -106,6 +108,7 @@ refresh: 6 7 7b
 failures: 8 10 11 12
 qa: 13
 user: 14
+checks: 15 15b 15c 15d
 PARTS
 PART_NAMES=$(printf '%s\n' "$MACHINE_PARTS" | sed 's/: .*//' | paste -sd' ' -)
 PART_SECTIONS=$(printf '%s\n' "$MACHINE_PARTS" | sed 's/^[^:]*: //' | paste -sd' ' -)
@@ -793,6 +796,18 @@ sweep_all() {
     push_change app feature/XX-5-the-fix fix5.txt fix >/dev/null; ctl pr acme/app 11 feature/XX-5-the-fix development; sw_okd "$(tip app feature/XX-5-the-fix)"
     push_change parent feature/XX-5-the-fix root5.txt r >/dev/null; ctl pr acme/parent 4 feature/XX-5-the-fix development; sw_okd "$(tip parent feature/XX-5-the-fix)"
     SW_RP=ur SW_NAME=user-merge sweep "user.sh merge with a member (the member PR, the lander, the root's PR last)" write state merge XX-5
+  fi
+  if sw_on ci; then   # a head's checks, GitHub's filtered list short of its runs, and a check judged after the land (JSW-178)
+    mkworld swci app; ctl issue XX-5 Task "The fix"; setenv JST_CI_REQUIRED "contracts.yml app:ci.yml"; setenv JST_CI_AFTER_LAND contracts.yml
+    push_change parent development .github/workflows/contracts.yml "name: Contracts" >/dev/null
+    push_change app feature/XX-5-the-fix fix5.txt fix >/dev/null; ctl pr acme/app 11 feature/XX-5-the-fix development; T11=$(tip app feature/XX-5-the-fix)
+    sw_okd "$T11"; ctl run acme/app "$T11" ci.yml completed success; ctl set acme/app runs_count 1
+    push_change parent feature/XX-5-the-fix root5.txt r >/dev/null; ctl pr acme/parent 4 feature/XX-5-the-fix development; T4=$(tip parent feature/XX-5-the-fix)
+    sw_okd "$T4"; ctl run acme/parent "$T4" contracts.yml completed failure
+    IGNORE_MEMBERS=app SW_NAME=ci sweep "next with a member open, the workspace's check red and after-land, its own list short (JSW-178)" read state next XX-5 --role reviewer
+    ur "$MAIN" merge XX-5 >/dev/null   # the member merged, the lander's commit on the workspace's branch
+    ctl run acme/parent "$(tip parent feature/XX-5-the-fix)" contracts.yml completed success; ctl set acme/parent runs_count 1
+    IGNORE_MEMBERS=app SW_RP=ur SW_NAME=ci sweep "user.sh merge of the landing PR, its run only in GitHub's plain list (JSW-178)" write state merge XX-5
   fi
   if sw_on user-land; then   # user.sh land in a single repo under JST_STORY_QA_ON_REFRESH=hold (JSW-91, item 251)
     QWT=""; mkworld swul; ctl issue XX-40 Story "The story"; ctl issue XX-41 Subtask "The first" XX-40; SBL=feature/XX-40-the-story
@@ -1776,7 +1791,7 @@ ctl status "$H11" jsw/review success "v1 approved · reviewer · run app:412"; c
 ctl run acme/app "$H11" ci.yml completed success
 out=$(rpo "$MAIN" next XX-5 --role reviewer)
 is "two members, both approved: merge both, then land" "$(field "$out" state) $(field "$out" reason)" \
-  "approved a jsw/review success covers every head: merge app#11 and server#7, then land; CI pending on server#7: merge once it's green"
+  "approved a jsw/review success covers every head: merge app#11 and server#7, then land; CI pending on server#7 (ci.yml not started): merge once it's green"
 ctl merge acme/app 11 >/dev/null
 out=$(rpo "$MAIN" next XX-5 --role reviewer)
 is "one merged, the other still covered: merging" "$(field "$out" state) $(field "$out" action) $(field "$out" who)" "merging merge user"
@@ -3582,6 +3597,198 @@ is "  …again: nothing held, nothing new" \
 fi   # section 13
 
 if section 14; then section14; fi
+
+# --- 15. what GitHub's checks read before a merge (JSW-178, items 406 and 1071; stories-spec.md §10) ----------------
+# The workspace's check that only the merge can turn green (JST_CI_AFTER_LAND: declared, never guessed), and what GitHub
+# can't say yet (contracts/gh.txt's reading). Every scenario is a landing as the app runs it, an entry per call, on the
+# fakes' "GitHub"; what merged is read there, never from the answer alone.
+ck_merges() { python3 -c "import json; print(' '.join(json.load(open('$FAKE_STATE/gh.json')).get('merges', [])))"; }
+ck_okd() { ctl status "$1" jsw/review success "v1 approved · reviewer · run app:1"; }
+# ck_go — one merge call, as the app's landing makes it: a new entry each time; its output in OUT, GitHub's merges after
+ck_n=100
+ck_go() { ck_n=$((ck_n + 1)); ctl entry "$ck_n" "${CK_KEY:-XX-5}" merge user "s$ck_n"
+  OUT=$( (cd "$MAIN" && env -u JSW_USER_SH -u JSW_RUN -u CLAUDE_CODE_SESSION_ID JSW_URL=http://app.invalid JSW_ENTRY="$ck_n" \
+            JSW_ENTRY_SECRET="s$ck_n" bash "$P/repos.sh" merge "${CK_KEY:-XX-5}" --role reviewer; echo "exit=$?") 2>&1 | grep -v '^repos:'); }
+# ck_said — what a call answered, in one line: exit, state, ci, unstarted, then what "GitHub" has merged
+ck_said() { printf '%s|%s|%s|%s|%s' "$(field "$OUT" exit)" "$(field "$OUT" state)" "$(field "$OUT" ci)" "$(field "$OUT" unstarted)" "$(ck_merges)"; }
+ck_err() { field "$OUT" error; }
+# ck_next — the issue read (repos.sh next): its output in OUT, its state, action and who in NX
+ck_next() { OUT=$(rpo "$MAIN" next "${CK_KEY:-XX-5}" --role reviewer); NX="$(field "$OUT" state) $(field "$OUT" action) $(field "$OUT" who)"; }
+ck_ci() { printf '%s\n' "$OUT" | awk -F'\t' -v r="$1" '$1 == r { print $8 }'; }   # the ci column of a repo, in OUT
+B5=feature/XX-5-the-fix
+# ck_flows — the workspace's workflows, on its base: the two the scenarios declare (contracts.yml, named Contracts)
+ck_flows() { push_change parent development .github/workflows/contracts.yml "name: Contracts" >/dev/null
+  push_change parent development .github/workflows/lint.yml 'name: "Lint it"' >/dev/null; }
+# ck_world <world> <member…> — XX-5 approved: a PR in each member (app#11, server#7) and the workspace's own (parent#4); each
+# member's ci.yml green, the workspace's contracts.yml declared after-land, and red: it records the members' old commits
+ck_world() { local w="$1" m n; shift
+  mkworld "$w" "$@"; ck_flows; ctl issue XX-5 Task "The fix"
+  for m in "$@"; do case "$m" in app) n=11 ;; *) n=7 ;; esac
+    push_change "$m" "$B5" fix5.txt fix >/dev/null; ctl pr "acme/$m" "$n" "$B5" development; ck_okd "$(tip "$m" "$B5")"
+    ctl run "acme/$m" "$(tip "$m" "$B5")" ci.yml completed success
+  done
+  push_change parent "$B5" root5.txt r >/dev/null; ctl pr acme/parent 4 "$B5" development; H4=$(tip parent "$B5"); ck_okd "$H4"
+  setenv JST_CI_REQUIRED "contracts.yml app:ci.yml server:ci.yml"; setenv JST_CI_AFTER_LAND contracts.yml
+  ctl run acme/parent "$H4" contracts.yml completed failure; }
+ck_h() { tip "$1" "$B5" | cut -c1-12; }
+ck_sub() { sed "s/$(ck_h app)/0123456789ab/g; s/${H4:0:12}/456789abcdef/g; s/$(ck_h parent)/89abcdef0123/g"; }
+
+if section 15; then
+echo "15. a merge reads GitHub's checks right: the check only the merge can turn green (JST_CI_AFTER_LAND)"
+# 12 December, JSW-124: the members approved and green, the workspace's Contracts red (the new plugin beside the older web)
+ck_world k1 app
+ck_next; is "15. 12 December: the declared check red, a member open: approved, the user's merge" "$NX" "approved merge user"
+is "  …the workspace's row reads after-land, the member's green" "$(ck_ci .) $(ck_ci app)" "after-land green"
+is "  …naming the check, and that it is judged later" "$(field "$OUT" checks); $(field "$OUT" reason)" \
+  "acme/parent#4 after-land contracts.yml; a jsw/review success covers every head: merge app#11, then land, then merge parent#4 last; contracts.yml on parent#4 is judged once the members' commits are on it"
+contract_is repos-next single-after-land "$(printf '%s\nexit=0\n' "$OUT" | ck_sub)"
+ck_go; L=$(ck_h parent)
+is "  …merged: the member, then the lander, then a stop on the workspace's PR: its check hasn't started on the new head" \
+  "$(ck_said); $(field "$OUT" landed); $([ "$L" != "${H4:0:12}" ] && echo a-new-head)" \
+  "1||pending acme/parent#4 $L|acme/parent#4 contracts.yml|acme/app#11; $L; a-new-head"
+ck_next; is "  …and the red of the head before it is never read for the new one" "$NX $(ck_ci .); $(field "$OUT" checks)" \
+  "merging merge user pending; acme/parent#4 unstarted contracts.yml"
+ctl run acme/parent "$(tip parent "$B5")" contracts.yml in_progress; ck_go
+is "  …running there: still waiting, and no longer unstarted" "$(ck_said)" "1||pending acme/parent#4 $L||acme/app#11"
+ctl run acme/parent "$(tip parent "$B5")" contracts.yml completed success; ck_go
+is "  …green there: the workspace's PR merges, last" "$(ck_said)" "0|merged|||acme/app#11 acme/parent#4"
+
+# Red again on the lander's commit: the members have merged, the workspace's PR hasn't, and both are said
+ck_world k2 app; ck_go; ctl run acme/parent "$(tip parent "$B5")" contracts.yml completed failure; ck_go
+is "15. red again on the lander's commit: the workspace's PR isn't merged" "$(ck_said)" "1||||acme/app#11"
+is "  …said: which merged and what is red" "$(ck_err)" \
+  "XX-5 is merging, its next step the model's (execute): app#11 merged, their pointers on parent#4: merge it last; CI is red on parent#4 (contracts.yml): fix it first"
+
+# Any other red of the workspace, or of a member, refuses before anything merges
+ck_world k3 app; setenv JST_CI_REQUIRED "contracts.yml lint.yml app:ci.yml"; ctl run acme/parent "$H4" lint.yml completed failure; ck_go
+is "15. the declared check red and another workspace check red: refused, nothing merged" "$(ck_said); $(ck_err)" \
+  "1||||; XX-5 is in-progress: approved, but CI is red on parent#4 (contracts.yml and lint.yml): fix it"
+ctl run acme/parent "$H4" lint.yml completed success; ck_go
+is "  …that one green: the member merges" "$(ck_merges)" "acme/app#11"
+ck_world k4 app; ctl run acme/app "$(tip app "$B5")" ci.yml completed failure; ck_go
+is "15. a member's check red: refused, nothing merged, its name said" "$(ck_said); $(ck_err)" \
+  "1||||; XX-5 is in-progress: approved, but CI is red on app#11 (ci.yml): fix it"
+ck_world k5 app; setenv JST_CI_AFTER_LAND "contract.yml app:contracts.yml app:ci.yml"; ck_go
+is "15. JST_CI_AFTER_LAND naming no declared check (a typo, a member's): the red refuses as if it were empty" "$(ck_said)" "1||||"
+ctl run acme/app "$(tip app "$B5")" ci.yml completed failure; ctl run acme/parent "$H4" contracts.yml completed success; ck_go
+is "  …a member's check named there is never after-land: its red refuses" "$(ck_said)" "1||||"
+setenv JST_CI_AFTER_LAND ""; ctl run acme/app "$(tip app "$B5")" ci.yml completed success; ctl run acme/parent "$H4" contracts.yml completed failure; ck_go
+is "15. nothing declared (the default): everything as before, a red workspace check refuses" "$(ck_said)" "1||||"
+ck_world k22 app; setenv JST_CI_REQUIRED "ghost.yml contracts.yml app:ci.yml"; setenv JST_CI_AFTER_LAND "ghost.yml contracts.yml"
+ctl run acme/parent "$H4" contracts.yml completed success
+ck_next; is "15. a declared name no workflow of the workspace has: it waits as any check that never started, never after-land" \
+  "$(ck_ci .); $(field "$OUT" checks)" "pending; acme/parent#4 unstarted ghost.yml"
+ck_world k23 app; setenv JST_CI_REQUIRED "contracts app:ci.yml"; setenv JST_CI_AFTER_LAND ".:contracts"
+push_change parent development .github/workflows/contracts.yml "name: contracts" >/dev/null   # the fake's runs are named so
+is "15. named by its name:, as JST_CI_REQUIRED names it: after-land" "$(rpo "$MAIN" next XX-5 --role reviewer | sed -n 's/^checks=//p')" "acme/parent#4 after-land contracts"
+mkworld k6 app; ck_flows; ctl issue XX-5 Task "The fix"; push_change parent "$B5" root5.txt r >/dev/null; ctl pr acme/parent 4 "$B5" development
+H4=$(tip parent "$B5"); ck_okd "$H4"; setenv JST_CI_REQUIRED contracts.yml; setenv JST_CI_AFTER_LAND contracts.yml
+ctl run acme/parent "$H4" contracts.yml completed failure; ck_go; S=$(ck_said)
+ck_next; is "15. the declared check red on an issue that touches no member: a real red, refused" "$S; $NX $(ck_ci .)" "1||||; in-progress execute model red"
+
+# One member merged, the other open: the landing goes on
+ck_world k7 app server; ctl merge acme/app 11 >/dev/null
+ck_next; is "15. one member merged, the other open, the declared check red: merging, the user's" "$NX $(ck_ci .)" "merging merge user after-land"
+ck_go; is "  …the landing goes on: the other member merges, then the lander" "$(ck_merges); $(field "$OUT" landed)" "acme/server#7; $(ck_h parent)"
+
+# A member's check turns red while the landing waits on it
+ck_world k8 app server; ctl run acme/app "$(tip app "$B5")" ci.yml in_progress; ck_go
+is "15. a member's check still running: waited for, nothing merged" "$(ck_said)" "1||pending acme/app#11 $(ck_h app)||"
+ctl run acme/app "$(tip app "$B5")" ci.yml completed failure; ck_go
+is "  …it turns red: stopped with its name, nothing merged" "$(ck_said); $(ck_err)" "1||||; XX-5 is in-progress: approved, but CI is red on app#11 (ci.yml): fix it"
+
+# A head moves between two looks: no approval covers it, and the old head's reading isn't used
+ck_world k9 app; ck_next; push_change parent "$B5" root5.txt r2 >/dev/null; ck_go
+is "15. the workspace's head moves: refused, no approval covers it" "$(ck_said); $(ck_err | grep -c "no jsw/review success covers acme/parent#4's head $(ck_h parent)")" "1||||; 1"
+ck_world k10 app; ck_next; push_change app "$B5" fix5.txt fix2 >/dev/null; ck_go
+is "15. a member's head moves: refused, no approval covers it" "$(ck_said); $(ck_err | grep -c "no jsw/review success covers acme/app#11's head $(ck_h app)")" "1||||; 1"
+
+fi   # section 15
+if section 15b; then
+echo "15b. a merge reads GitHub's checks right: a run GitHub's filtered list doesn't show"
+# 25 December, JSW-165: the filtered list counts 1, then 2, then 0, always without a run; the plain list has both runs of that head, green
+for k in 1 2 0; do
+  ck_world "k11$k" app; ck_go; L=$(tip parent "$B5"); ctl run acme/parent "$L" contracts.yml completed success; ctl run acme/parent "$L" contracts.yml completed success
+  if [ "$k" = 0 ]; then ctl set acme/parent runs_count 00; else ctl set acme/parent runs_count "$k"; fi
+  reads; ck_go
+  is "15. 25 December: a count of $k and no run on the landing PR's head, green in the plain list: the landing finishes" \
+    "$(ck_said)" "0|merged|||acme/app#11 acme/parent#4"
+done
+ck_world k12 app; ck_go; L=$(tip parent "$B5"); ctl set acme/parent runs_count 1; ctl run acme/parent "$L" contracts.yml completed failure; ck_go
+is "15. …the plain list has it red: it counts, not merged" "$(ck_said); $(ck_err | grep -c 'CI is red on parent#4 (contracts.yml)')" "1||||acme/app#11; 1"
+ctl run acme/parent "$L" contracts.yml in_progress; ck_go
+is "  …a newer run still running there: it counts, waited for" "$(ck_said)" "1||pending acme/parent#4 ${L:0:12}||acme/app#11"
+
+fi   # section 15b
+if section 15c; then
+echo "15c. a merge reads GitHub's checks right: can't tell yet, more than one page"
+# Can't tell yet: a count above the runs of both lists. Before the first merge it holds everything back
+ck_world k13 app; ctl set acme/app runs_extra 1; ck_go
+is "15. can't tell yet on the member: nothing merged, waited for as a running check" "$(ck_said); $(ck_err)" \
+  "1||pending acme/app#11 $(ck_h app)||; XX-5: GitHub can't tell yet what acme/app#11's CI reads on $(ck_h app) (ci.yml): merge again once it can (user.sh merge XX-5)"
+contract_is repos-merge merge-ci-untold "$(printf '%s\n' "$OUT" | ck_sub | sed "s/^entry=$ck_n /entry=14 /")"
+ctl set acme/app runs_extra ""; ck_go
+is "  …once it can: the member merges" "$(ck_merges)" "acme/app#11"
+ck_world k14 app; setenv JST_CI_REQUIRED "contracts.yml lint.yml app:ci.yml"; ctl run acme/parent "$H4" contracts.yml completed success
+ctl run acme/parent "$H4" lint.yml completed success; ctl set acme/parent runs_extra 1; ck_go
+is "15. can't tell yet on the workspace's head: the members are held back too" "$(ck_said)" "1||pending acme/parent#4 ${H4:0:12}||"
+ck_next; is "  …the member is held although its own check is green" "$NX $(ck_ci app) $(ck_ci .)" "approved merge user green pending"
+ck_world k15 app; ctl set acme/parent runs_count 1; ctl set acme/parent runs_extra ""
+python3 - "$FAKE_STATE/gh.json" <<'PY'
+import json, sys   # "GitHub" lost the workspace's run from both lists: only its count is left
+st = json.load(open(sys.argv[1])); st["runs"] = {k: v for k, v in st["runs"].items() if not k.startswith("acme/parent@")}
+json.dump(st, open(sys.argv[1], "w"))
+PY
+ck_go; is "15. can't tell yet on the declared check alone: it is judged after the merge anyway, so the members go" "$(ck_merges)" "acme/app#11"
+ck_world k16 app server; ctl set acme/server runs_extra 1; ck_go
+is "15. can't tell yet on the second member: the first isn't merged either" "$(ck_said)" "1||pending acme/server#7 $(ck_h server)||"
+# A workspace check still running, not a declared one: the members aren't held back (as before)
+ck_world k17 app; setenv JST_CI_REQUIRED "contracts.yml lint.yml app:ci.yml"; ctl run acme/parent "$H4" contracts.yml completed success
+ctl run acme/parent "$H4" lint.yml in_progress; ck_go
+is "15. another workspace check still running: the members merge, as before" "$(ck_merges)" "acme/app#11"
+
+# A read that fails, or can't be complete: unknown, nothing merged
+for f in filtered plain; do
+  ck_world "k19$f" app; ctl run acme/app "$(tip app "$B5")" ci.yml completed success; [ "$f" = filtered ] || ctl set acme/app runs_extra 1
+  ctl set acme/app runs_fail "$f"; ck_go
+  is "15. the $f list can't be read: unknown, nothing merged" "$(field "$OUT" exit) $(ck_merges); $(ck_err | grep -c 'Bad Gateway')" "4 ; 1"
+done
+ck_world k24 app; ctl run acme/parent "$H4" contracts.yml completed success; ctl set acme/app runs_fail garbled; ck_go   # it
+# read as no word at all before JSW-178, and nothing held the merge
+is "15. an answer that is no list of runs: unknown, nothing merged" "$(field "$OUT" exit) $(ck_merges); $(ck_err | grep -c 'answered no list of runs')" "4 ; 1"
+ck_world k20 app; HA=$(tip app "$B5")
+python3 - "$FAKE_STATE/gh.json" "acme/app@$HA" <<'PY'
+import json, sys   # 101 runs of this head, all green: one page can't hold them
+st = json.load(open(sys.argv[1])); one = st["runs"][sys.argv[2]][0]
+st["runs"][sys.argv[2]] = [{**one, "id": 1000 + i, "run_number": i + 1} for i in range(101)]
+json.dump(st, open(sys.argv[1], "w"))
+PY
+reads; ck_go
+is "15. 101 runs on a full page: more than one page, unknown, nothing merged" "$(field "$OUT" exit) $(ck_merges); $(ck_err | grep -c 'more than one page'); $(count 'gh acme/app all-runs')" "4 ; 1; 0"
+
+fi   # section 15c
+if section 15d; then
+echo "15d. a merge reads GitHub's checks right: two landings, a check that never started"
+# Two landings: the second moves a pointer the first one moved, the lander takes the base in, the check is judged there
+ck_world k21 app; B6=feature/XX-6-the-next; ctl issue XX-6 Task "The next"
+push_change app "$B6" fix6.txt fix >/dev/null; ctl pr acme/app 12 "$B6" development; ck_okd "$(tip app "$B6")"; ctl run acme/app "$(tip app "$B6")" ci.yml completed success
+push_change parent "$B6" root6.txt r >/dev/null; ctl pr acme/parent 6 "$B6" development; ck_okd "$(tip parent "$B6")"; ctl run acme/parent "$(tip parent "$B6")" contracts.yml completed failure
+ck_go; CK_KEY=XX-6 ck_go; L6=$(tip parent "$B6")
+is "15. two landings: both members merged, each landing PR waits on its own new head" "$(ck_said)" "1||pending acme/parent#6 ${L6:0:12}|acme/parent#6 contracts.yml|acme/app#11 acme/app#12"
+ctl run acme/parent "$(tip parent "$B5")" contracts.yml completed success; ck_go
+is "  …the first lands" "$(ck_said)" "0|merged|||acme/app#11 acme/app#12 acme/parent#4"
+ctl run acme/parent "$L6" contracts.yml completed success; CK_KEY=XX-6 ck_go; N6=$(tip parent "$B6")
+is "  …the second: the lander takes the base in, and the green of the commit before isn't used for the new one" \
+  "$(ck_said); $([ "$N6" != "$L6" ] && echo a-new-head)" "1||pending acme/parent#6 ${N6:0:12}|acme/parent#6 contracts.yml|acme/app#11 acme/app#12 acme/parent#4; a-new-head"
+ctl run acme/parent "$N6" contracts.yml completed success; CK_KEY=XX-6 ck_go
+is "  …green there: it lands" "$(ck_said)" "0|merged|||acme/app#11 acme/app#12 acme/parent#4 acme/parent#6"
+
+# Not started: a required workflow with no run in either list
+ck_world k18 app; setenv JST_CI_REQUIRED "contracts.yml app:ci.yml app:lint.yml"; ck_go
+is "15. a member's required check that never started: waited for, named" "$(ck_said); $(ck_err)" \
+  "1||pending acme/app#11 $(ck_h app)|acme/app#11 lint.yml|; XX-5: acme/app#11's CI hasn't started on $(ck_h app) (lint.yml): merge again once it passes; if it doesn't start within a few minutes, close the pull request on GitHub and open it again: the approval stays on the commit (user.sh merge XX-5)"
+fi   # section 15d
+
 sections_check
 echo
 echo "check-machine: $PASS passed, $FAIL failed"
