@@ -15,11 +15,11 @@
 # `gh.sh pr view <N> -R <slug> --json files,…,headRefOid`: sensitive paths (.jst/, stack, stack.d/,
 # .github/workflows/) among files, the size as GitHub shows it, fewer files than changedFiles said; headRefOid is the
 # commit whose CI is read. `gh.sh api repos/<slug>/branches/<base> --jq .commit.sha`: a landed PR's base tip, other
-# worktrees whose branch lacks it are behind. `gh.sh api repos/<slug>/pulls/<N> --jq '[.merged_at, .head.sha,
-# .merged_by.login] | @tsv'`: when a PR merged (JSW-163; empty: it hasn't), on which commit (a merged PR's head stays the one
-# that merged) and by whom, read when a landing's merge call ended without saying what it merged, and for a merge that got no
-# answer (JSW-179): merged on another commit than the landing asked for (`unanswered=merge`, repos-merge.txt), or before it
-# asked, it isn't the landing's. `gh.sh pr merge <N> -R <slug> --merge [--match-head-commit <sha>]`
+# worktrees whose branch lacks it are behind. `gh.sh api graphql -f query=…` with `--jq … | @tsv`: a PR's `mergedAt` (JSW-163;
+# empty: it hasn't merged), `headRefOid` (a merged PR's stays the commit that merged), `mergedBy`'s login and the `viewer`'s, the
+# PAT's own account, in one answer: read once a landing has stopped, for each merged PR its calls didn't name, and for a merge
+# that got no answer (JSW-179). Merged on another commit than the landing asked for (`unanswered=merge`, repos-merge.txt), before
+# it asked, or by another account than its own, it isn't the landing's. `gh.sh pr merge <N> -R <slug> --merge [--match-head-commit <sha>]`
 # (JSW-21, JSW-33): merges with a merge commit, pinned to the head the approval's run ended on; non-zero exit = the
 # landing stops, stderr's first line its reason. Only with JSW_LANDING=<landing id> set for that subprocess (JSW-44):
 # without it gh.sh refuses pr merge (exit 5, before gh runs), so only the landing queue merges. A merge by policy's
@@ -127,7 +127,7 @@ exit=0
 exit=0
 
 === pr-merged
-2026-12-24T16:02:11Z	0123456789abcdef0123456789abcdef01234567	sdlctools-bot
+2026-12-24T16:02:11Z	0123456789abcdef0123456789abcdef01234567	ada	sdlctools-bot
 exit=0
 
 === review-status
