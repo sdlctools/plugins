@@ -7,7 +7,9 @@
 # order as user.sh merge (contracts/user-commands.txt), through the app's confirmed entry (contracts/user-entry.txt: the
 # one check every user command passes, JSW_ENTRY=<id> with JSW_ENTRY_SECRET and JSW_URL): the landing makes an entry
 # (command merge, or land for a story) for each merge it runs, started by the user's Merge or by policy under the user's
-# away box. Output, key=value lines in this order: `entry=<id> <user|policy>` (the entry's line), key= (story= with
+# away box. The landing hands its name too, JSW_HOLDER="landing <id> …" (JSW-179), the holder its locks name
+# (refs/jsw/lock/*): a lock an earlier call of the same landing left is taken over at once, since a landing never has two
+# calls at a time; any other holder's refuses for its time (JST_LOCK_TTL), as ever, and any other name takes nothing over. Output, key=value lines in this order: `entry=<id> <user|policy>` (the entry's line), key= (story= with
 # --land), then (--land) refreshed= and qa=, `merged=<repo> <slug>#<n> <merge commit, 12 hex>` per PR this call merged, printed as it merges
 # (a call killed on a timeout has said what it merged),
 # `ci=pending|red <slug>#<n> <head, 12 hex>` when the CI gate stopped it on that PR (the app's CI wait reads this field,
@@ -16,15 +18,23 @@
 # tab says so once it has lasted five minutes; no such line when they run, or GitHub can't tell yet: gh.txt),
 # `landed=<the commit this call's
 # lander made, 12 hex>` or - (a refusal prints it only when the lander committed: the landing PR's CI pending on that
-# new head, review run 575; never the branch's own head when the pointers were already there), once the set has merged advance's `did=` and `notice=<KEY> ready-for-done` lines (repos-next.txt's advance,
+# new head, review run 575; never the branch's own head when the pointers were already there; a commit whose push got no
+# answer and that a later read of this call found on the branch is named as any other), before an error= with exit 4
+# `unanswered=merge <slug>#<n> <head, 12 hex>` (JSW-179: a merge this call asked for whose answer didn't come and that
+# GitHub doesn't show, or can't show, right after: it may still go through) and `unanswered=land <slug> <commit, 12 hex>`
+# (the lander's commit, its push unanswered and not read back: it may be on the branch), once the set has merged advance's `did=` and `notice=<KEY> ready-for-done` lines (repos-next.txt's advance,
 # run at once: ready for Done, the next features cut, a hold released), `after=<what failed>` when something failed once
 # every PR of the set had merged (the read after the last merge, advance): no refusal, state=merged with exit 0, and
 # nothing in it needs a new merge, `state=` after (merged; qa when a Land's refresh
 # asks QA again, with a reason= line after it). error=<reason>: never parsed beyond showing it. What merged before a
 # refusal is listed, and an error= never says nothing was done once something merged. An entry the app doesn't confirm: user-entry.txt's cases.
 # Exit 0 done; 1 refused (error=, nothing more merged: the app doesn't confirm the entry, inside an app run, not
-# covered, CI, a lock or a story's QA hold: item 250, the story named); 4 unknown (a read wasn't complete, the app
-# couldn't be asked, or a merge's answer was lost: the merged= lines say what merged, a new read the rest); 2 usage, on stderr.
+# covered, CI, a lock somebody else holds or a story's QA hold: item 250, the story named), always a real no; 4 unknown (a
+# read wasn't complete, the app couldn't be asked, or no answer came to a merge, a lock or a push, "no answer from GitHub in
+# 30 s (<owner>/<repo>)": the merged= lines say what merged, unanswered= what may have, a new read the rest). Asking again
+# after 4 is safe: the next call reads everything anew, the approval and the entry's confirm included, and pins each merge to
+# the head it read, so what merged isn't merged twice and what moved is refused; the landing does it by itself, with growing
+# pauses (JSW_LANDING_RETRY_S). 2 usage, on stderr.
 
 === merge-landing
 entry=7 user
@@ -73,6 +83,21 @@ entry=13 policy
 key=XX-5
 merged=app acme/app#11 0123456789ab
 error=fetch failed: fatal: injected: acme/app#11 merged, the rest of the set isn't known: run it again
+exit=4
+
+=== merge-unanswered
+entry=15 user
+key=XX-5
+unanswered=merge acme/app#11 0123456789ab
+error=acme/app#11: no answer from GitHub in 30 s (acme/app), and GitHub doesn't show it as merged: it may still go through, run it again
+exit=4
+
+=== merge-landed-unanswered
+entry=16 policy
+key=XX-5
+merged=app acme/app#11 0123456789ab
+unanswered=land acme/parent 89abcdef0123
+error=fetch failed: no answer from GitHub in 30 s (acme/parent): acme/app#11 merged, the rest of the set isn't known: run it again
 exit=4
 
 === merge-held

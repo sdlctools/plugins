@@ -36,7 +36,7 @@
 #
 # Requires: git ≥ 2.38 (merge-tree --write-tree), jq. bash 3.2-safe (no declare -A, no mapfile).
 
-. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # fetch_again
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # github, fetch_again
 
 MC_KEYRE='[A-Za-z][A-Za-z0-9]*-[0-9]+'
 MC_FIELDS='summary,issuetype,status,parent,issuelinks'
@@ -228,7 +228,7 @@ MC_GQL_JQ='
 # a commit GitHub doesn't have is one.
 mc_commit_status() {
   local out
-  out=$($TMOUT_CMD bash "$GH_SH" api graphql -f query="query { viewer { login } repository(owner: \"${1%%/*}\", name: \"${1#*/}\") { object(oid: \"$2\") { ... on Commit { status { context(name: \"$3\") { state description createdAt creator { login } } } } } } }" 2>"$ERRF") \
+  out=$(github "$1" bash "$GH_SH" api graphql -f query="query { viewer { login } repository(owner: \"${1%%/*}\", name: \"${1#*/}\") { object(oid: \"$2\") { ... on Commit { status { context(name: \"$3\") { state description createdAt creator { login } } } } } } }" 2>"$ERRF") \
     || return 1
   out=$(printf '%s' "$out" | jq -c --arg sha "$2" '
     if (.errors // []) | length > 0 then {why: ("answered with errors: " + ((.errors[0].message // "") | .[0:120]))}
@@ -249,20 +249,21 @@ mc_commit_status() {
 # contract: gh (contracts/gh.txt)
 # Each list goes to jq on stdin, never as an argument: 100 runs are over a megabyte.
 mc_ci() {
-  local out plain="" open
-  out=$($TMOUT_CMD bash "$GH_SH" api "repos/$1/actions/runs?head_sha=$2&per_page=100" 2>"$ERRF") \
-    || { mc_ci_unknown "$1: the Actions read failed: $(mc_err)"; return; }
+  local out plain="" open asked=1
+  out=$(github "$1" bash "$GH_SH" api "repos/$1/actions/runs?head_sha=$2&per_page=100" 2>"$ERRF") \
+    || { mc_ci_unknown "the Actions read failed: $(mc_err)"; return; }
   # what the filtered list leaves open: full (more runs than its page), open (a count above its runs, a workflow without
   # a run), closed, or, its answer being no list of runs, anything else
   open=$(printf '%s' "$out" | jq -r --arg w "$3" --arg sha "$2" "$MC_CI_JQ"' ci_open' 2>/dev/null)
   case "$open" in
     closed) ;;
-    open) plain=$($TMOUT_CMD bash "$GH_SH" api "repos/$1/actions/runs?per_page=100" 2>"$ERRF") \
-            || { mc_ci_unknown "$1: the Actions read of its newest runs failed: $(mc_err)"; return; } ;;
+    open) asked=2
+          plain=$(github "$1" bash "$GH_SH" api "repos/$1/actions/runs?per_page=100" 2>"$ERRF") \
+            || { mc_ci_unknown "the Actions read of the newest runs failed: $(mc_err)"; return; } ;;
     full) mc_ci_unknown "$(printf '%s' "$out" | jq -r .total_count) runs, more than one page"; return ;;
     *) mc_ci_unknown "$1: the Actions read answered no list of runs"; return ;;
   esac
-  printf '%s\n%s\n' "$out" "$plain" | jq -sc --arg w "$3" --arg sha "$2" "$MC_CI_JQ"' ci_read' 2>/dev/null \
+  printf '%s\n%s\n' "$out" "$plain" | jq -sc --arg w "$3" --arg sha "$2" --argjson asked "$asked" "$MC_CI_JQ"' ci_read($asked)' 2>/dev/null \
     || mc_ci_unknown "$1: the Actions read answered no list of runs"
 }
 mc_ci_unknown() { jq -nc --arg r "$1" '{ci: ("unknown " + $r), not: {red: [], running: [], unstarted: [], untold: []}}'; }
@@ -279,9 +280,11 @@ MC_CI_JQ='
   # one run in both lists counts once: its newest attempt, the one updated last, the completed one
   def once: group_by(if .id == null then tojson else (.id | tostring) end)
     | map(max_by(.run_attempt // 0, .updated_at // "", .status == "completed"));
-  # both lists as one (the plain one only when it was asked): of the plain list only the runs of exactly this commit
-  def ci_read:
-    (.[0].total_count // 0) as $count
+  # both lists as one (the plain one only when it was asked): of the plain list only the runs of exactly this commit. A
+  # list asked for that answered nothing at all is no list without runs: it is not known
+  def ci_read($asked):
+    if length != $asked then error("an answer is missing") else . end
+    | (.[0].total_count // 0) as $count
     | ([.[0] | runs[] | select((.head_sha // $sha) == $sha)] + [.[1:][] | runs[] | select(.head_sha == $sha)] | once) as $runs
     | ($count > ($runs | length)) as $short
     | [want[] as $n
@@ -342,7 +345,7 @@ mc_parent_ref() {
     sha=$(jq -r --arg b "$(mc_root_branch "$3" "$4")" --arg m "$3" '.[$b][$m] // ""' "$MC_DIR/pointers.json") || { printf 'pointers.json'; return 1; }
     if [ -n "$sha" ]; then
       git -C "$1" cat-file -e "$sha^{commit}" 2>/dev/null \
-        || { fetch_again $TMOUT_CMD git -C "$1" fetch -q origin 2>/dev/null; git -C "$1" cat-file -e "$sha^{commit}" 2>/dev/null; } \
+        || { github "$1" fetch_again git -C "$1" fetch -q origin 2>/dev/null; git -C "$1" cat-file -e "$sha^{commit}" 2>/dev/null; } \
         || { printf '%s' "$sha"; return 1; }
       printf '%s' "$sha"; return 0
     fi
@@ -381,7 +384,7 @@ mc_repo() {
   if [ "$role" = root ]; then   # fetched already, before the Jira read (mc_collect)
     [ -z "$MC_ROOT_FETCH_ERR" ] || { mc_fail "fetch failed: $MC_ROOT_FETCH_ERR"; return; }
   else
-    fetch_again $TMOUT_CMD git -C "$dir" fetch -q --prune origin 2>"$ERRF" || { mc_fail "fetch failed: $(mc_err)"; return; }
+    github "$dir" fetch_again git -C "$dir" fetch -q --prune origin 2>"$ERRF" || { mc_fail "fetch failed: $(mc_err)"; return; }
   fi
   br=$(mc_branches "$dir") || { mc_fail "its branches can't be listed: read again"; return; }
   if [ -n "$MC_STORY" ]; then
@@ -407,9 +410,9 @@ mc_repo() {
   bases=""; [ -n "$sb" ] && bases=$sb
   owner=${slug%%/*}; name=${slug#*/}
   q=$(mc_query "$owner" "$name" "$refs" "$heads" "$bases")
-  out=$($TMOUT_CMD bash "$GH_SH" api graphql -f query="$q" 2>"$ERRF"); rc=$?
+  out=$(github "$slug" bash "$GH_SH" api graphql -f query="$q" 2>"$ERRF")
   if ! printf '%s' "$out" | jq -e 'type == "object"' >/dev/null 2>&1; then
-    mc_fail "GitHub: $slug: $(mc_err)${rc:+ (gh exit $rc)}"; return
+    mc_fail "GitHub: $(mc_err)"; return
   fi
   # raw input: branch names, one to a line, each far under 4,095 bytes.
   out=$(printf '%s' "$out" | jq -c --argjson refs "$(printf '%s\n' "$refs" | jq -Rsc 'split("\n") | map(select(length > 0))')" "$MC_GQL_JQ")
@@ -731,7 +734,7 @@ mc_collect() {
   # its record of the refresh features it created (machine/refresh.sh), which the Jira search reconciles with. Glob
   # refspecs, so none yet is no error.
   MC_ROOT_FETCH_ERR=""
-  fetch_again $TMOUT_CMD git -C "$ROOT" fetch -q --prune origin "+refs/heads/*:refs/remotes/origin/*" "+refs/jsw/posted/*:refs/jsw/posted/*" \
+  github "$ROOT" fetch_again git -C "$ROOT" fetch -q --prune origin "+refs/heads/*:refs/remotes/origin/*" "+refs/jsw/posted/*:refs/jsw/posted/*" \
       "+refs/jsw/created/*:refs/jsw/created/*" "+refs/jsw/qa/*:refs/jsw/qa/*" "+refs/jsw/lock/*:refs/jsw/locks/*" 2>"$ERRF" \
     || MC_ROOT_FETCH_ERR=$(mc_err)
   mc_jira "$1"

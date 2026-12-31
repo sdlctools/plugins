@@ -31,7 +31,7 @@
 # yet), then `state=<the issue's state after it>`; error=<reason> and exit 1 when refused. It acts through git and
 # GitHub (the lander opens the landing PR and posts jsw/land), and in Jira only through the reconcile's status moves.
 
-. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # fetch_again
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # github, fetch_again
 
 # The machine's decide (JSW-103): answer.jq composes facts.jq's named facts, the ordered rules in rules/*.json and
 # eval.jq (jq modules, found next to it); land.sh reads it through the same variable.
@@ -188,7 +188,7 @@ act_story_ff() {
     mb=$(git -C "$wt/$m" symbolic-ref -q --short HEAD 2>"$ERRF"); case $? in 0|1) ;; *) fail "the story's worktree $wt: $m can't be read: $(mc_err)" ;; esac
     if [ "$mb" = "$sb" ]; then
       onb="${onb:+$onb }$m"
-      fetch_again $TMOUT_CMD git -C "$wt/$m" fetch -q origin "+refs/heads/$sb:refs/remotes/origin/$sb" 2>"$ERRF" \
+      github "$wt/$m" fetch_again git -C "$wt/$m" fetch -q origin "+refs/heads/$sb:refs/remotes/origin/$sb" 2>"$ERRF" \
         || fail "the story's worktree $wt: $m can't fetch origin/$sb: $(mc_err)"
       mo=$(git -C "$wt/$m" rev-parse -q --verify "refs/remotes/origin/$sb^{commit}") || fail "$m: origin has no $sb"
       mh=$(git -C "$wt/$m" rev-parse -q --verify "HEAD^{commit}") || fail "the story's worktree $wt: $m can't be read"
@@ -224,7 +224,8 @@ act_land() {
   # a hold on the landing lock (JST_STORY_QA_ON_REFRESH=hold) never refuses its story's own work: the story's, its
   # features' (fixes and refresh features included); the story's own landing ends it
   MLOCK_HOLD_FOR=$(jq -r '.story // .key' "$MC_DIR/facts.json")
-  mlock_take landing || { printf 'repos: land %s: %s\n' "$1" "$MLOCK_ERR" >&2; return 1; }
+  mlock_take landing; rc=$?
+  case "$rc" in 0) ;; 4) ACT_ERR="land $1: $MLOCK_ERR"; return 4 ;; *) printf 'repos: land %s: %s\n' "$1" "$MLOCK_ERR" >&2; return 1 ;; esac
   land_act "$1" "$2"; rc=$?
   [ "$rc" -ne 0 ] || [ "$1" != "$MLOCK_HOLD_FOR" ] || MLOCK_HOLD_END=$1
   mlock_release_one landing
@@ -263,6 +264,10 @@ act_round() {
   d=$(jq -c -f "$MACHINE_JQ" --arg view decision "$MC_DIR/facts.json") || fail "decide failed (a bug: JSW_MACHINE_FACTS=<file> keeps the facts)"
   ACT_DECISION=$d
   case "$(printf '%s' "$d" | jq -r .state)" in unknown) return 4 ;; esac
+  # a lander's commit of the round before whose push got no answer, on its branch by this read: this call did it (JSW-179)
+  if land_found; then
+    land_named "$L_KEY"; act_did "land $L_KEY ${L_COMMIT:0:12} on $L_BRANCH members=${L_MEMBERS// /,} pr=$L_PR"; n=$((n + 1))
+  fi
   # The lander: the issue itself (a single issue, a story past its gate), or any of its story's features.
   if [ "$(printf '%s' "$d" | jq -r .state)" = landing ] && [ "$(printf '%s' "$d" | jq -r .kind)" != feature ]; then
     act_land "$(printf '%s' "$d" | jq -r .key)" "$d"; rc=$?
@@ -403,7 +408,7 @@ v_advance() {
   lock=$(jq -r '.story // .key' "$MC_DIR/facts.json")
   jq -e '.jira.ok and ([.repos[] | select(.ok | not)] | length == 0)' "$MC_DIR/facts.json" >/dev/null \
     || { printf 'error=%s: read again (an unknown read changes nothing)\n' "$(jq -r -f "$MACHINE_JQ" --arg view decision "$MC_DIR/facts.json" | jq -r .reason)"; exit 4; }
-  mlock_take "$lock" || { printf 'error=%s\n' "$MLOCK_ERR"; exit 1; }
+  mlock_need "$lock"
   for round in 1 2 3; do
     act_round; rc=$?
     [ "$rc" -eq 0 ] || { mlock_release; printf '%s' "$ACT_DID"; printf 'error=%s: read again (an unknown read changes nothing)\n' "${ACT_ERR:-$(printf '%s' "$ACT_DECISION" | jq -r '.story_read.reason // .reason')}"; exit 4; }
@@ -440,6 +445,11 @@ v_advance() {
 # the review is code it never saw). Under the story's lock (the issue's, for one with no story), like every write;
 # the release keeps each status posted in the ledger (machine/lock.sh). Act trusts its own write's answer and ends
 # there: the next read decides, and reads it unknown while GitHub still answers the older status.
+# Every head of the set is tried, whatever came of the one before (JSW-179). A post GitHub refused or didn't answer is read
+# back before it is called missing: this run's own verdict there, posted by this account, counts as recorded. Said per head,
+# `recorded=<label> <sha, 12 hex> <state> <when>`, then `missing=<label> <sha, 12 hex> <why>` and, when it can't be read
+# back, `unknown=<label> <sha, 12 hex> <why>`; `record=` only once every head has it. Exit 1 when GitHub refused one, 4
+# when one isn't known (no answer included), the error= naming both sides; the same command again is safe, and the way on.
 
 REC_RUN="" REC_ERR=""
 # rec_run — the run the record names: the web app's (JSW_RUN, set on every run it starts) or this Claude Code
@@ -457,8 +467,20 @@ rec_run() {
   return 1
 }
 
+# rec_there <slug> <sha> <state> <description> — this run's verdict is on that commit, as GitHub has it: 0 (REC_AT: when),
+# 1 it isn't (nothing, another run's, another account's, this run's other verdict), 4 it can't be read (ERRF).
+REC_AT=""
+rec_there() {
+  local st
+  REC_AT=""
+  st=$(mc_commit_status "$1" "$2" jsw/review) || return 4
+  REC_AT=$(printf '%s' "$st" | jq -r --arg s "$3" --arg d "$4" '.viewer as $v | .status
+    | select(. != null and .state == $s and .description == $d and $v != "" and .creator == $v) | .created') || return 4
+  [ -n "$REC_AT" ]
+}
+
 v_record_review() {
-  local key state desc d st code lock heads repo slug n sha label dir here out created id
+  local key state desc d st code lock heads repo slug n sha label dir here out created id rc why refused="" on="" not="" unk="" lines=""
   mc_requires
   key=$OPT_KEY
   [ -n "$key" ] || key=$(mc_branch_key "$(git -C "$ROOT" branch --show-current 2>/dev/null)")
@@ -491,20 +513,35 @@ v_record_review() {
 $heads
 EOF2
   lock=$(jq -r '.story // .key' "$MC_DIR/facts.json")
-  mlock_take "$lock" || fail "$MLOCK_ERR"
+  mlock_need "$lock"
   while IFS=$'\t' read -r repo slug n sha label; do
     [ -n "$repo" ] || continue
-    out=$($TMOUT_CMD bash "$GH_SH" api -X POST "repos/$slug/statuses/$sha" -f state="$state" -f context=jsw/review -f description="$desc" 2>"$ERRF") \
-      || fail "$label: GitHub refused the status: $(awk 'NF { print; exit }' "$ERRF")"
-    printf '%s' "$out" | jq -e --arg s "$state" --arg d "$desc" '.state == $s and .context == "jsw/review" and .description == $d' >/dev/null 2>&1 \
-      || fail "$label: GitHub's answer to the post isn't the status sent: $(printf '%s' "$out" | head -c 200)"
-    created=$(printf '%s' "$out" | jq -r '.created_at // ""'); id=$(printf '%s' "$out" | jq -r '.id // "-"')
+    out=$(github "$slug" bash "$GH_SH" api -X POST "repos/$slug/statuses/$sha" -f state="$state" -f context=jsw/review -f description="$desc" 2>"$ERRF"); rc=$?
+    if [ "$rc" -eq 0 ] && printf '%s' "$out" | jq -e --arg s "$state" --arg d "$desc" '.state == $s and .context == "jsw/review" and .description == $d' >/dev/null 2>&1; then
+      created=$(printf '%s' "$out" | jq -r '.created_at // ""'); id=$(printf '%s' "$out" | jq -r '.id // "-"')
+    else
+      if [ "$rc" -eq 0 ]; then why="GitHub's answer to the post isn't the status sent: $(printf '%s' "$out" | head -c 200 | tr '\n' ' ')"; else why=$(mc_err); fi
+      rec_there "$slug" "$sha" "$state" "$desc"
+      case $? in
+        0) created=$REC_AT id=- ;;
+        1) case "$rc" in 0|124) why="$why, and GitHub doesn't show it" ;; *) refused=1 ;; esac
+           not="$not${not:+, }$label ($why)"; lines="${lines}missing=$label ${sha:0:12} $why
+"; continue ;;
+        *) why=$(mc_err); unk="$unk${unk:+, }whether it is on $label isn't known ($why)"; lines="${lines}unknown=$label ${sha:0:12} $why
+"; continue ;;
+      esac
+    fi
     mlock_posted "$sha jsw/review $id $created"
-    printf 'recorded=%s %s %s %s\n' "$label" "${sha:0:12}" "$state" "$created"
+    printf 'recorded=%s %s %s %s\n' "$label" "${sha:0:12}" "$state" "$created"; on="$on${on:+, }$label"
   done <<EOF2
 $heads
 EOF2
   mlock_release
-  printf 'record=%s\n' "$desc"
-  exit 0
+  [ -n "$lines" ] || { printf 'record=%s\n' "$desc"; exit 0; }
+  why=""; [ -z "$on" ] || why="the verdict is on $on"
+  [ -z "$not" ] || why="${why:-the verdict is}$( [ -z "$on" ] || echo " and") not on $not"
+  [ -z "$unk" ] || why="${why:-of the verdict}$( [ -z "$on$not" ] || echo " and") $unk"
+  printf '%serror=%s: run the same command again, it is safe\n' "$lines" "$why"
+  [ -z "$refused" ] || exit 1
+  exit 4
 }

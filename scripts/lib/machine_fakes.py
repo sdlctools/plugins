@@ -240,7 +240,8 @@ def gh_main(args):
         print(json.dumps({"number": n, "state": "open" if p["state"] == "OPEN" else "closed",
                           "merged_at": "2026-12-02T00:00:00Z" if merged else None,
                           "merge_commit_sha": p.get("merge_oid") if merged else "e" * 40,   # an open PR's: a test merge
-                          "head": {"ref": p["head"]}, "base": {"ref": p["base"]}}))
+                          "head": {"ref": p["head"], "sha": p.get("head_oid") or git(repo["git"], "rev-parse", f"refs/heads/{p['head']}")},
+                          "base": {"ref": p["base"]}}))
         return 0
     if args[:2] == ["pr", "create"]:   # pr create -R <slug> --base <b> --head <h> --title <t> --body-file <f>
         opt = {args[i]: args[i + 1] for i in range(2, len(args) - 1) if args[i].startswith("-")}

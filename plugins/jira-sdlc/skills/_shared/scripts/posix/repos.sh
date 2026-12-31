@@ -592,10 +592,9 @@ if [ -n "$MEMBERS_CFG" ] || [ -n "$MEMBERS_ERR" ]; then STRATEGY=submodules; els
 # for that one call, never a stored gh login (JST-331).
 
 PRS_HEADER=$(printf 'repo\tslug\tpr\tstate\tbase\turl')
-TMOUT_CMD=""; command -v timeout >/dev/null 2>&1 && TMOUT_CMD="timeout 30"
 GH_SH="$SC_DIR/gh.sh"
 
-. "$SC_DIR/machine/fetch.sh"   # fetch_again: every fetch goes through it
+. "$SC_DIR/machine/fetch.sh"   # github and fetch_again: every call to GitHub, every fetch; the time limit (TMOUT_CMD)
 ERRF=$(mktemp "${TMPDIR:-/tmp}/repos-err.XXXXXX")
 MC_DIR=""
 # A lock this run took is released however it ends (machine/lock.sh); scratch files go too.

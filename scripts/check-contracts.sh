@@ -330,6 +330,7 @@ ci_case() {   # ci_case <case> — its answers in place; prints nothing
   rm -f "$LAB"/cians/*; : > "$LAB/cians/asked"
   contract_body gh "$1" | sed -n '/^exit=/d; 1p' > "$LAB/cians/filtered"
   contract_body gh "$1" | sed -n '/^exit=/d; /^stderr: /d; 2p' > "$LAB/cians/plain"; [ -s "$LAB/cians/plain" ] || rm -f "$LAB/cians/plain"
+  [ -z "$(attr gh "$1" plain)" ] || : > "$LAB/cians/plain"   # asked for, and answered with nothing
   contract_body gh "$1" | grep '^stderr: ' > "$LAB/cians/fails"
 }
 ci_calls() {  # the two lists, as gh.sh hands them on: the plain one only when the case has an answer for it
@@ -344,7 +345,7 @@ ci_reads() {  # ci_reads <workflows> — mc_ci's reading, as a case's words: rea
 }
 for c in $(sed -n 's/^=== \(ci-[a-z-]*\) .*/\1/p' "$CONTRACTS_DIR/gh.txt"); do
   ci_case "$c"; contract_run gh "$c" ci_calls
-  words=$(sed -n "s/^=== $c //p" "$CONTRACTS_DIR/gh.txt"); want=${words%% *}; want=${want#want=}
+  words=$(sed -n "s/^=== $c //p" "$CONTRACTS_DIR/gh.txt"); words=${words% plain=empty}; want=${words%% *}; want=${want#want=}
   : > "$LAB/cians/asked"; got=$(ci_reads "$(printf '%s' "$want" | tr ',' ' ')")
   [ "$got" = "${words#* }" ] && ok "gh/$c: the machine reads it so (${words#* })" || no "gh/$c: want ${words#* }, mc_ci reads: $got"
   asked=filtered; if [ -f "$LAB/cians/plain" ] || [ -s "$LAB/cians/fails" ]; then asked="filtered plain"; fi

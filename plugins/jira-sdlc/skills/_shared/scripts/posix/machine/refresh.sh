@@ -32,7 +32,7 @@
 # branch, once no run holds its worktree) and R4 (the story, before QA); land (machine/land.sh) at R5, never advance;
 # the executor's step 2 at R3.
 
-. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # fetch_again
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # github, fetch_again
 
 RV_WHY=""
 # rv_check <dir> <commit> <base-ref> — is <commit> a verified clean refresh? 0 yes: two parents, the second on
@@ -111,7 +111,7 @@ rv_contains() {
   [ "$2" = "$3" ] && return 0
   miss=$(missing_of "$1" "$2" "$3") || return 2
   if [ "$miss" != 0 ]; then
-    fetch_again $TMOUT_CMD git -C "$1" fetch -q origin 2>/dev/null || return 2
+    github "$1" fetch_again git -C "$1" fetch -q origin 2>/dev/null || return 2
     miss=$(missing_of "$1" "$2" "$3") || return 2
     [ "$miss" = 0 ] || return 1
   fi
@@ -151,41 +151,49 @@ rf_ptr() {
   printf '%s\n' "$o" | awk '$1 == "160000" { print $3 }'
 }
 
-# rf_push <dir> <branch> <old> <new> — push <new> onto origin's <branch>, leased on <old>. 75 refused. The local
-# remote-tracking ref is a cache: one that can't be moved is said, and the push stands.
+# rf_push <dir> <branch> <old> <new> — push <new> onto origin's <branch>, leased on <old>. 75 refused, or no answer (RF_LOST:
+# it may be there all the same, and the next read says). The local remote-tracking ref is a cache: one that can't be moved
+# is said, and the push stands.
+RF_LOST=""
 rf_push() {
-  $TMOUT_CMD git -C "$1" -c push.recurseSubmodules=no push -q --force-with-lease="refs/heads/$2:$3" origin "$4:refs/heads/$2" 2>"$ERRF" \
-    || { RF_REASON="the push to $2 was refused ($(mc_err)): read again"; return 75; }
+  local rc
+  RF_LOST=""
+  github "$1" git -C "$1" -c push.recurseSubmodules=no push -q --force-with-lease="refs/heads/$2:$3" origin "$4:refs/heads/$2" 2>"$ERRF"; rc=$?
+  if [ "$rc" -eq 124 ]; then RF_LOST=1; RF_REASON="the push to $2: $(mc_err): read again"; return 75; fi
+  [ "$rc" -eq 0 ] || { RF_REASON="the push to $2 was refused ($(mc_err)): read again"; return 75; }
   git -C "$1" update-ref "refs/remotes/origin/$2" "$4" 2>/dev/null \
     || printf 'repos: pushed %s, but the local origin/%s could not be moved: the next fetch brings it\n' "$2" "$2" >&2
   return 0
 }
 
 # rf_keep <slug> <label> <pr> <state> <old> <new> <description> — re-post a verdict on the new head (§7, §10): an
-# approval, or changes requested (a verdict is never lost to a refresh). 0 posted, 1 GitHub refused it (RF_KEEP_ERR):
-# collect then reads the verdict through the refresh (`carry`), and the next refresh posts it.
+# approval, or changes requested (a verdict is never lost to a refresh). 0 posted, 1 GitHub refused it, 4 it didn't answer
+# (RF_KEEP_ERR): collect then reads the verdict through the refresh (`carry`), and the next refresh posts it.
 RF_KEEP_ERR=""
 rf_keep() {
-  local desc out
+  local desc out rc
   desc="$(printf '%s' "$7" | sed 's/ · kept over a clean refresh of [0-9a-f]\{12\}$//') · kept over a clean refresh of ${5:0:12}"
-  if out=$($TMOUT_CMD bash "$GH_SH" api -X POST "repos/$1/statuses/$6" -f state="$4" -f context=jsw/review -f description="$desc" 2>"$ERRF") \
-     && printf '%s' "$out" | jq -e --arg s "$4" --arg d "$desc" '.state == $s and .description == $d' >/dev/null 2>&1; then
+  out=$(github "$1" bash "$GH_SH" api -X POST "repos/$1/statuses/$6" -f state="$4" -f context=jsw/review -f description="$desc" 2>"$ERRF"); rc=$?
+  if [ "$rc" -eq 0 ] && printf '%s' "$out" | jq -e --arg s "$4" --arg d "$desc" '.state == $s and .description == $d' >/dev/null 2>&1; then
     mlock_posted "$6 jsw/review $(printf '%s' "$out" | jq -r '.id // "-"') $(printf '%s' "$out" | jq -r '.created_at // ""')"
     rf_say "kept=$2#$3 ${6:0:12} $4"
     return 0
   fi
+  if [ "$rc" -eq 124 ]; then RF_KEEP_ERR="$2#$3: the kept jsw/review: $(mc_err)"; return 4; fi
   RF_KEEP_ERR="$2#$3: GitHub refused the kept jsw/review ($(mc_err))"
   return 1
 }
 
 # rf_carry <KEY> — every verdict collect found carried over a verified clean refresh and not posted yet (a re-post GitHub
-# refused, a crash between the push and the post): posted now. 0 all posted (or none due), 1 one refused (RF_REASON).
+# refused, a crash between the push and the post): posted now. 0 all posted (or none due), 1 one refused, 4 one got no
+# answer (RF_REASON).
 rf_carry() {
-  local repo slug n head of st desc label bad=0
+  local repo slug n head of st desc label bad=0 rc
   while IFS=$'\t' read -r repo slug n head of st desc; do
     [ -n "$repo" ] || continue
     label=$(if [ "$repo" = . ]; then printf '%s' "${slug##*/}"; else printf '%s' "$repo"; fi)
-    rf_keep "$slug" "$label" "$n" "$st" "$of" "$head" "$desc" || { RF_REASON="$RF_KEEP_ERR: read again"; bad=1; }
+    rf_keep "$slug" "$label" "$n" "$st" "$of" "$head" "$desc" 
+    rc=$?; [ "$rc" -eq 0 ] || { [ "$bad" = 1 ] || { RF_REASON="$RF_KEEP_ERR: read again"; bad=$rc; }; }
   done <<EOF
 $(jq -r --arg k "$1" '.repos[] | select(.ok) | . as $r | .prs[] | select(.key == $k and .state == "OPEN" and .carry != null)
     | [$r.repo, $r.slug, (.number | tostring), .last_oid, .carry.of, .carry.state, .carry.description] | @tsv' "$MC_DIR/facts.json")
@@ -209,24 +217,30 @@ rf_keep_qa() {
   rf_post_qa "$2" "$5" "$st" "$desc" || { RF_KEEP_ERR="$3: GitHub refused the kept jsw/qa ($(mc_err))"; return 1; }
   rf_say "kept=$3 ${5:0:12} $st jsw/qa"
 }
-# rf_post_qa <slug> <sha> <state> <description> — one jsw/qa status, its answer checked, kept in the ledger. 1 refused.
+# rf_post_qa <slug> <sha> <state> <description> — one jsw/qa status, its answer checked, kept in the ledger. 1 refused, 4 no
+# answer.
 rf_post_qa() {
-  local out
-  out=$($TMOUT_CMD bash "$GH_SH" api -X POST "repos/$1/statuses/$2" -f state="$3" -f context=jsw/qa -f description="$4" 2>"$ERRF") || return 1
+  local out rc
+  out=$(github "$1" bash "$GH_SH" api -X POST "repos/$1/statuses/$2" -f state="$3" -f context=jsw/qa -f description="$4" 2>"$ERRF"); rc=$?
+  case "$rc" in 0) ;; 124) return 4 ;; *) return 1 ;; esac
   printf '%s' "$out" | jq -e --arg s "$3" --arg d "$4" '.state == $s and .description == $d' >/dev/null 2>&1 \
     || { echo "GitHub's answer isn't the status sent" > "$ERRF"; return 1; }
   mlock_posted "$2 jsw/qa $(printf '%s' "$out" | jq -r '.id // "-"') $(printf '%s' "$out" | jq -r '.created_at // ""')"
 }
 # rf_carry_qa — every story QA record collect found carried over a verified clean refresh and not posted yet (a keep
 # GitHub refused, a crash between the push and the post: under keep-if-clean only): posted now, on the head it carries
-# to. 0 all posted (or none due), 1 one refused (RF_REASON).
+# to. 0 all posted (or none due), 1 one refused, 4 one got no answer (RF_REASON).
 rf_carry_qa() {
-  local repo slug at st desc label bad=0
+  local repo slug at st desc label bad=0 rc
   while IFS=$'\t' read -r repo slug at st desc; do
     [ -n "$repo" ] || continue
     label=$(if [ "$repo" = . ]; then printf '%s' "${slug##*/}"; else printf '%s' "$repo"; fi)
-    if rf_post_qa "$slug" "$at" "$st" "$desc"; then rf_say "kept=$label ${at:0:12} $st jsw/qa"
-    else RF_REASON="$label: GitHub refused the carried jsw/qa ($(mc_err)): read again"; bad=1; fi
+    rf_post_qa "$slug" "$at" "$st" "$desc"; rc=$?
+    case "$rc" in
+      0) rf_say "kept=$label ${at:0:12} $st jsw/qa" ;;
+      4) [ "$bad" = 1 ] || { RF_REASON="$label: the carried jsw/qa: $(mc_err): read again"; bad=4; } ;;
+      *) RF_REASON="$label: GitHub refused the carried jsw/qa ($(mc_err)): read again"; bad=1 ;;
+    esac
   done <<EOF
 $(jq -r '.repos[] | select(.ok and .story_qa_carry != null) | . as $r
     | (" · kept over a clean refresh of " + ($r.story_qa_carry.of | .[0:12])) as $x
@@ -255,11 +269,11 @@ rc_lines() {
 # and unknown, never a refusal (JSW-107).
 rc_add() {
   local ref="refs/jsw/created/$1" old lines c
-  old=$($TMOUT_CMD git -C "$ROOT" ls-remote origin "$ref" 2>"$ERRF") || return 4
+  old=$(github "$ROOT" git -C "$ROOT" ls-remote origin "$ref" 2>"$ERRF") || return 4
   old=$(printf '%s\n' "$old" | awk '{ print $1; exit }')
   lines=""
   if [ -n "$old" ]; then
-    fetch_again $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" || return 4
+    github "$ROOT" fetch_again git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" || return 4
     lines=$(git -C "$ROOT" log -1 --format=%B "$old" 2>"$ERRF") || return 4
     lines=$(printf '%s\n' "$lines" | grep -E '^(creating|created)=')
   fi
@@ -267,7 +281,7 @@ rc_add() {
   lines=$(printf '%s\n' "$lines" | grep -vF "$(printf '%s' "$2" | cut -d' ' -f1) ")
   c=$(git -C "$ROOT" mktree </dev/null 2>"$ERRF") || return 1
   c=$(printf 'jsw created %s\n\n%s\n%s\n' "$1" "$lines" "$2" | git -C "$ROOT" commit-tree "$c" 2>"$ERRF") || return 1
-  $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="$ref:$old" origin "$c:$ref" 2>"$ERRF" || return 1
+  github "$ROOT" git -C "$ROOT" push -q --force-with-lease="$ref:$old" origin "$c:$ref" 2>"$ERRF" || return 1
   git -C "$ROOT" update-ref "$ref" "$c" 2>/dev/null \
     || printf 'repos: recorded %s, but the local %s could not be moved: the next fetch brings it\n' "$2" "$ref" >&2
   return 0
@@ -291,7 +305,7 @@ mc_keyed_create() {
   email=$(bash "$SC_DIR/get_assignee_email.sh" 2>"$ERRF") && [ -n "$email" ] \
     || { MK_REASON="the executor's account to assign $summary to can't be resolved ($(mc_err)): nothing created"; return 1; }
   ref="refs/jsw/created/$sk"
-  fetch_again $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" \
+  github "$ROOT" fetch_again git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" \
     || { git -C "$ROOT" ls-remote --exit-code origin "$ref" >/dev/null 2>&1; [ $? -eq 2 ] || { MK_REASON="the record of its creates can't be read: $(mc_err)"; return 4; }; }
   lines=$(rc_lines "$sk") || { MK_REASON="the record of its creates can't be read"; return 4; }
   seen=$(jq -r '[.jira.issues[].key] | join(" ")' "$MC_DIR/facts.json") || { MK_REASON="no facts to read (a bug)"; return 1; }
@@ -401,8 +415,8 @@ refresh_act() {
   # First, a verdict carried over a verified clean refresh and not posted yet (resumable: finding 4 of run 493), and a
   # story's QA record the same way (JSW-90).
   if [ "$state" != held ]; then
-    rf_carry "$key" || { RF_RESULT=refused; return 1; }
-    rf_carry_qa || { RF_RESULT=refused; return 1; }
+    rf_carry "$key" || { rc=$?; RF_RESULT=refused; return "$rc"; }
+    rf_carry_qa || { rc=$?; RF_RESULT=refused; return "$rc"; }
     [ -z "$RF_OUT" ] || carried=1
   fi
   case "$state" in
@@ -612,7 +626,8 @@ v_refresh() {
     # the story's QA record over a clean refresh (JSW-90): kept with --qa keep, or by default under keep-if-clean
     case "${OPT_QA:-}" in keep) RF_QA_KEEP=1 ;; again) RF_QA_KEEP="" ;; *) RF_QA_KEEP=""; [ "$MC_QA_ON_REFRESH" != keep-if-clean ] || RF_QA_KEEP=1 ;; esac
     lock=$(jq -r '.story // .key' "$MC_DIR/facts.json")
-    mlock_take "$lock" || fail "$MLOCK_ERR"
+    mlock_take "$lock"
+    case $? in 0) ;; 4) printf 'result=unknown\nreason=%s: read again (nothing refreshed)\n' "$MLOCK_ERR"; exit 4 ;; *) fail "$MLOCK_ERR" ;; esac
     if [ "${OPT_QA:-}" = again ] && [ "$lock" = "$key" ]; then
       rf_qa_again "$key"; rc=$?
       [ "$rc" -eq 0 ] || { mlock_release; case "$rc" in 4) printf 'result=unknown\nreason=%s: read again (nothing refreshed)\n' "$RF_REASON"; exit 4 ;; esac
@@ -623,6 +638,8 @@ v_refresh() {
     [ "$rc" -eq 75 ] && [ "$round" -lt 3 ] && continue
     break
   done
+  # the last push got no answer: unknown, never refused
+  if [ "$rc" -eq 75 ] && [ -n "$RF_LOST" ]; then printf 'result=unknown\n%sreason=%s\n' "$RF_OUT" "$RF_REASON"; exit 4; fi
   case "$rc" in
     0)  printf 'result=%s\n%s' "$RF_RESULT" "$RF_OUT"; printf 'reason=%s\n' "$RF_REASON"; exit 0 ;;
     10) printf 'result=%s\n%s' "$RF_RESULT" "$RF_OUT"; printf 'reason=%s\n' "$RF_REASON"; exit 0 ;;

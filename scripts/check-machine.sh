@@ -109,6 +109,7 @@ failures: 8 10 11 12
 qa: 13
 user: 14
 checks: 15 15b 15c 15d
+late: 16 16b 16c 16d
 PARTS
 PART_NAMES=$(printf '%s\n' "$MACHINE_PARTS" | sed 's/: .*//' | paste -sd' ' -)
 PART_SECTIONS=$(printf '%s\n' "$MACHINE_PARTS" | sed 's/^[^:]*: //' | paste -sd' ' -)
@@ -312,7 +313,34 @@ fi   # sections 1 and 2
 
 # --- the fakes and the worlds ------------------------------------------------------------------------------------
 BIN="$LAB/bin"; mkdir -p "$BIN"
-printf '#!/bin/sh\nexec python3 %s gh "$@"\n' "$FAKES" > "$BIN/gh"
+# late.sh, read by both stand-ins, gh and git: a call whose answer doesn't come (JSW-179). $FAKE_STATE/late holds lines
+# `<how>|<times>|<glob over "gh <args> " or "git <args> ">`, the first that matches answering that many calls: done (it is
+# done, and unanswered: exit 124 with no word, as `timeout` ends a call at its limit), lost (not done, unanswered), later
+# (unanswered, and done only once the harness says late_now), 502 and done502 (a gateway's error: not done, or done all the
+# same), refused (GitHub's own no: not done), blank (exit 0, and nothing answered), pass (as ever: what a later line waits for). No real waiting anywhere. Each is noted in late.log.
+cat > "$BIN/late.sh" <<'LATE'
+if [ -s "${FAKE_STATE:-/nonexistent}/late" ] && [ "${1:-}" != --git-dir ]; then   # not the fakes' own git
+  hit=""; : > "$FAKE_STATE/late.new"
+  while IFS='|' read -r how times glob; do
+    if [ -z "$hit" ]; then case "$WHO $* " in $glob) hit=$how; times=$((times - 1)) ;; esac; fi
+    [ "$times" -le 0 ] || printf '%s|%s|%s\n' "$how" "$times" "$glob" >> "$FAKE_STATE/late.new"
+  done < "$FAKE_STATE/late"
+  mv "$FAKE_STATE/late.new" "$FAKE_STATE/late"
+  [ -z "$hit" ] || echo "$hit $WHO $*" >> "$FAKE_STATE/late.log"
+  case "$hit" in
+    done|done502) $REAL "$@" >/dev/null 2>&1 ;;
+    later) { printf "cd '%s' && GH_TOKEN='%s' %s" "$PWD" "${GH_TOKEN:-}" "$REAL"
+             for a in "$@"; do printf " '%s'" "$(printf '%s' "$a" | sed "s/'/'\\\\''/g")"; done; echo; } >> "$FAKE_STATE/later" ;;
+  esac
+  case "$hit" in
+    done|lost|later) exit 124 ;;
+    *502) echo "HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)" >&2; exit 1 ;;
+    refused) echo "gh: Resource not accessible by personal access token (HTTP 403)" >&2; exit 1 ;;
+    blank) exit 0 ;;
+  esac
+fi
+LATE
+printf '#!/bin/sh\nWHO=gh REAL="python3 %s gh"\n. "%s/late.sh"\nexec $REAL "$@"\n' "$FAKES" "$BIN" > "$BIN/gh"
 printf '#!/bin/sh\nexec python3 %s curl "$@"\n' "$FAKES" > "$BIN/curl"
 # git, logging each fetch (the reads a story costs), then the real one. A read that fails must never read as an answer
 # (JSW-104), so calls can be made to fail as git does (128, a fatal line): FAKE_GIT_FAIL, a glob over " <args> ", fails
@@ -324,6 +352,8 @@ REALGIT=$(command -v git)
 cat > "$BIN/git" <<GIT
 #!/bin/sh
 case " \$* " in *" fetch "*) [ -n "\${FAKE_STATE:-}" ] && echo "git fetch \$*" >> "\$FAKE_STATE/calls.log" ;; esac
+WHO=git REAL=$REALGIT
+. "$BIN/late.sh"
 [ -n "\${FAKE_GIT_FAIL:-}" ] && case " \$* " in \$FAKE_GIT_FAIL) echo "fatal: injected" >&2; exit 128 ;; esac
 if [ -n "\${FAKE_GIT_NTH:-}" ] && [ "\$1" != --git-dir ]; then   # not the fakes' own reads of "GitHub"'s repos
   n=\$(( \$(cat "\$FAKE_GIT_DIR/n" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "\$FAKE_GIT_DIR/n"; echo "\$n \$*" >> "\$FAKE_GIT_DIR/trace"
@@ -3608,7 +3638,7 @@ ck_okd() { ctl status "$1" jsw/review success "v1 approved · reviewer · run ap
 ck_n=100
 ck_go() { ck_n=$((ck_n + 1)); ctl entry "$ck_n" "${CK_KEY:-XX-5}" merge user "s$ck_n"
   OUT=$( (cd "$MAIN" && env -u JSW_USER_SH -u JSW_RUN -u CLAUDE_CODE_SESSION_ID JSW_URL=http://app.invalid JSW_ENTRY="$ck_n" \
-            JSW_ENTRY_SECRET="s$ck_n" bash "$P/repos.sh" merge "${CK_KEY:-XX-5}" --role reviewer; echo "exit=$?") 2>&1 | grep -v '^repos:'); }
+            ${CK_HOLDER:+"JSW_HOLDER=$CK_HOLDER"} JSW_ENTRY_SECRET="s$ck_n" bash "$P/repos.sh" merge "${CK_KEY:-XX-5}" --role reviewer; echo "exit=$?") 2>&1 | grep -v '^repos:'); }
 # ck_said — what a call answered, in one line: exit, state, ci, unstarted, then what "GitHub" has merged
 ck_said() { printf '%s|%s|%s|%s|%s' "$(field "$OUT" exit)" "$(field "$OUT" state)" "$(field "$OUT" ci)" "$(field "$OUT" unstarted)" "$(ck_merges)"; }
 ck_err() { field "$OUT" error; }
@@ -3788,6 +3818,222 @@ ck_world k18 app; setenv JST_CI_REQUIRED "contracts.yml app:ci.yml app:lint.yml"
 is "15. a member's required check that never started: waited for, named" "$(ck_said); $(ck_err)" \
   "1||pending acme/app#11 $(ck_h app)|acme/app#11 lint.yml|; XX-5: acme/app#11's CI hasn't started on $(ck_h app) (lint.yml): merge again once it passes; if it doesn't start within a few minutes, close the pull request on GitHub and open it again: the approval stays on the commit (user.sh merge XX-5)"
 fi   # section 15d
+
+# --- 16. answers of GitHub's that come late, or not at all (JSW-179, items 1241 and 1249; stories-spec.md §10, §12) -----
+# A call ended by its time limit may have been done all the same, and a merge can't be undone: every case reads what
+# "GitHub" merged, never the answer alone, and counts each merge once. The stand-ins answer late (late.sh, above).
+late() { printf '%s|%s|%s\n' "$1" "$2" "$3" >> "$FAKE_STATE/late"; }   # late <how> <times> <glob>
+late_off() { rm -f "$FAKE_STATE/late"; }
+late_now() { sh "$FAKE_STATE/later" >/dev/null 2>&1; rm -f "$FAKE_STATE/later"; }   # what came late arrives now
+late_hits() { grep -c . "$FAKE_STATE/late.log" 2>/dev/null || true; }
+# lt_world <world> <member…> — XX-5 approved and green, no check of the workspace's own to wait for: one call lands it all
+lt_world() { ck_world "$@"; setenv JST_CI_REQUIRED "app:ci.yml server:ci.yml"; setenv JST_CI_AFTER_LAND ""; }
+lt_said() { printf '%s|%s|%s|%s' "$(field "$OUT" exit)" "$(field "$OUT" state)" "$(field "$OUT" unanswered)" "$(ck_merges)"; }
+lt_locks() { git --git-dir "$R/parent.git" for-each-ref --format='%(refname:lstrip=3)' refs/jsw/lock | paste -sd' ' -; }
+lt_lock() {   # lt_lock <name> <holder> <age in s> [<hold>] [<held age>] — somebody's lock on origin, put there directly
+  local now; now=$(date +%s)
+  local m; m=$(printf 'jsw lock %s\nholder=%s\nsince=%s' "$1" "$2" "$((now - $3))")
+  [ -z "${4:-}" ] || m=$(printf '%s\nhold=%s' "$m" "$4"); [ -z "${5:-}" ] || m=$(printf '%s\nheld=%s' "$m" "$((now - $5))")
+  git --git-dir "$R/parent.git" update-ref "refs/jsw/lock/$1" "$(git --git-dir "$R/parent.git" commit-tree "$(git --git-dir "$R/parent.git" mktree </dev/null)" -m "$m")"; }
+NOANS="no answer from GitHub in 30 s"
+
+if section 16; then
+echo "16. late answers: the reads and the merge itself"
+# 29 December, landings 153 to 156: the first fetches pass the time limit, a later one works
+lt_world l1 app; late lost 1 'git * fetch *'; ck_go
+is "16. 29 December: the workspace's fetch gets no answer: unknown, nothing merged, said with the repository" "$(lt_said); $(ck_err)" \
+  "4|||; fetch failed: $NOANS (acme/parent): nothing done, run it again"
+late lost 1 'git -C */app *fetch *'; ck_go
+is "  …a member's the same" "$(lt_said); $(ck_err)" "4|||; fetch failed: $NOANS (acme/app): nothing done, run it again"
+late lost 1 'gh api graphql *'; ck_go
+is "  …the read of the pull requests" "$(lt_said); $(ck_err)" "4|||; GitHub: $NOANS (acme/parent): nothing done, run it again"
+late lost 1 'gh api repos/acme/app/actions/runs?head_sha*'; ck_go
+is "  …the read of the checks" "$(lt_said); $(ck_err | grep -c "$NOANS (acme/app)")" "4|||; 1"
+ck_go; is "  …asked again once GitHub answers: one merge of each, all landed" "$(lt_said)" "0|merged||acme/app#11 acme/parent#4"
+
+# Any other failure keeps its own words, the repository named
+lt_world l2 app; OUT=$(FAKE_GIT_FAIL="*/app *fetch *" rpo "$MAIN" next XX-5 --role reviewer)
+is "16. any other failed fetch: git's own words, the repository named" "$(field "$OUT" reason)" "fetch failed: fatal: injected (acme/app)"
+
+# The list of the newest runs answering nothing, with no error, is no "no runs" (JSW-178's reviewer)
+lt_world l3 app; setenv JST_CI_REQUIRED "contracts.yml lint.yml app:ci.yml"; ctl run acme/parent "$H4" contracts.yml completed success
+late blank 1 'gh api repos/acme/parent/actions/runs?per_page*'; ck_go
+is "16. the list of the newest runs answers nothing, exit 0: unknown, nothing merged" "$(lt_said); $(ck_err | grep -c 'answered no list of runs')" "4|||; 1"
+
+# A merge whose answer is lost
+lt_world l4 app; late done 1 'gh pr merge 11 *'; ck_go
+is "16. the member's merge went through, its answer didn't: told as merged once, never made again, all landed" \
+  "$(lt_said); $(printf '%s\n' "$OUT" | grep -c '^merged=app acme/app#11 [0-9a-f]\{12\}$')" "0|merged||acme/app#11 acme/parent#4; 1"
+lt_world l5 app; HA=$(ck_h app); late lost 1 'gh pr merge 11 *'; ck_go
+is "16. the member's merge got no answer and GitHub doesn't show it: can't tell, never refused" \
+  "$(lt_said); $(ck_err)" "4||merge acme/app#11 $HA|; acme/app#11: $NOANS (acme/app), and GitHub doesn't show it as merged: it may still go through, run it again"
+contract_is repos-merge merge-unanswered "$(printf '%s\n' "$OUT" | ck_sub | sed "s/^entry=$ck_n /entry=15 /; s/$HA/0123456789ab/g")"
+ck_go; is "  …it hadn't: the next call makes it, once" "$(lt_said)" "0|merged||acme/app#11 acme/parent#4"
+lt_world l6 app; late later 1 'gh pr merge 11 *'; ck_go; S=$(lt_said); late_now; ck_go
+is "16. …it goes through after the call has ended: the next call reads it merged and never merges it again" \
+  "$S; $(lt_said); $(printf '%s\n' "$OUT" | grep -c '^merged=app')" "4||merge acme/app#11 $(git --git-dir "$R/app.git" rev-parse "$B5" | cut -c1-12)|; 0|merged||acme/app#11 acme/parent#4; 0"
+lt_world l7 app; H0=$(ck_h app); late later 1 'gh pr merge 11 *'; ck_go; push_change app "$B5" fix5.txt moved >/dev/null; late_now; ck_go
+is "16. …the head moves between the two calls: refused, the late merge too, nothing merged" "$(lt_said); $(ck_err | grep -c "no jsw/review success covers acme/app#11's head $(ck_h app)")" "1|||; 1"
+lt_world l8 app; late lost 1 'gh pr merge 11 *'; ck_go; ctl run acme/app "$(tip app "$B5")" ci.yml completed failure; ck_go
+is "16. …a check turns red between the two calls: refused with its name, nothing merged" "$(lt_said); $(ck_err | grep -c 'CI is red on app#11 (ci.yml)')" "1|||; 1"
+lt_world l9 app; late lost 1 'gh pr merge 11 *'; ck_go; ctl status "$(tip app "$B5")" jsw/review failure "v1 changes requested · reviewer · run app:2"; ck_go
+is "16. …the approval is taken back between the two calls: refused, nothing merged" "$(lt_said)" "1|||"
+lt_world l10 app; late done502 1 'gh pr merge 11 *'; late 502 1 'gh pr merge 4 *'; H4L=""; ck_go; H4L=$(ck_h parent)
+is "16. a gateway's error is no answer: done, it is told as merged; not done, it is unknown" "$(lt_said); $(field "$OUT" landed)" \
+  "4||merge acme/parent#4 $H4L|acme/app#11; $H4L"
+ck_go; is "  …the next call merges what is left, once" "$(lt_said)" "0|merged||acme/app#11 acme/parent#4"
+lt_world l11 app; late refused 1 'gh pr merge 11 *'; ck_go
+is "16. GitHub's own no: refused, with its words" "$(lt_said); $(ck_err)" \
+  "1|||; acme/app#11: GitHub refused the merge (gh: Resource not accessible by personal access token (HTTP 403) (acme/app))"
+lt_world l12 app; late done 1 'gh pr merge 11 *'; late lost 1 'gh api repos/acme/app/pulls/11 *'; ck_go
+is "16. the merge and the read after it both unanswered: unknown, named" "$(field "$OUT" exit) $(field "$OUT" unanswered) $(ck_merges)" "4 merge acme/app#11 $(git --git-dir "$R/app.git" rev-parse "$B5" | cut -c1-12) acme/app#11"
+ck_go; is "  …the next call goes on from what GitHub has" "$(lt_said)" "0|merged||acme/app#11 acme/parent#4"
+
+# GitHub never answers again after the first merge: what is known to have merged, never "nothing done"
+lt_world l13 app; FAKE_GIT_MERGED=1; export FAKE_GIT_MERGED; ck_go; S=$(lt_said); E=$(ck_err); ck_go; unset FAKE_GIT_MERGED
+is "16. every read fails once the member has merged: said both times, never 'nothing done' where it merged" \
+  "$S; $(printf '%s' "$E" | grep -c 'acme/app#11 merged'); $(printf '%s' "$E" | grep -c 'nothing done')" "4|||acme/app#11; 1; 0"
+fi   # section 16
+
+if section 16b; then
+echo "16b. late answers: the lock"
+# One's own is one's own
+lt_world m1 app; late done 1 'git * push *refs/jsw/lock/landing*'; ck_go
+is "16b. the lock was taken, its answer lost: it is this call's own, and all lands" "$(lt_said); $(lt_locks)" "0|merged||acme/app#11 acme/parent#4; "
+lt_world m2 app; late lost 1 'git * push *refs/jsw/lock/landing*'; ck_go
+is "16b. no answer about the lock, and none there: can't tell, nothing merged" "$(lt_said); $(ck_err)" \
+  "4|||; whether refs/jsw/lock/landing was taken isn't known: $NOANS (acme/parent): nothing done, run it again"
+ck_go; is "  …asked again: it lands" "$(lt_said)" "0|merged||acme/app#11 acme/parent#4"
+lt_world m3 app; late done 1 'git * push *refs/jsw/lock/landing*'; late lost 1 'git * ls-remote *refs/jsw/lock/landing*'
+CK_HOLDER="landing 163 (pc)" ck_go; S="$(lt_said); $(lt_locks)"; CK_HOLDER="landing 163 (pc)" ck_go
+is "16b. it can't be read back either: can't tell; the same landing's next call takes its own lock over at once" "$S; $(lt_said); $(lt_locks)" \
+  "4|||; landing; 0|merged||acme/app#11 acme/parent#4; "
+lt_world m4 app; late lost 1 'git * push * origin :refs/jsw/lock/landing *'; late lost 1 'gh pr merge 11 *'
+CK_HOLDER="landing 163 (pc)" ck_go; S="$(lt_said | cut -d'|' -f1); $(lt_locks)"
+CK_HOLDER="landing 164 (pc)" ck_go
+is "16b. a lock whose release got no answer stays, and refuses another landing, naming its holder" \
+  "$S; $(lt_said); $(ck_err | sed 's/ since .*//')" "4; landing; 1|||; landing is locked by landing 163 (pc)"
+ck_go; is "  …and one with no name" "$(lt_said); $(ck_err | sed 's/ since .*//')" "1|||; landing is locked by landing 163 (pc)"
+CK_HOLDER="landing 163 (pc)" ck_go
+is "  …the landing that left it takes it over at once" "$(lt_said); $(lt_locks)" "0|merged||acme/app#11 acme/parent#4; "
+lt_world m5 app; lt_lock landing "run 5" 5; CK_HOLDER="run 5" ck_go
+is "16b. a name that isn't a landing's takes nothing over: only a landing never has two calls at a time" "$(lt_said); $(ck_err | sed 's/ since .*//')" "1|||; landing is locked by run 5"
+lt_lock landing "landing 163 (pc)" 5; late later 1 'git * push *refs/jsw/lock/landing*'; CK_HOLDER="landing 164 (pc)" ck_go
+is "16b. no answer, and somebody else holds it: refused, as ever" "$(lt_said); $(ck_err | sed 's/ since .*//')" "1|||; landing is locked by landing 163 (pc)"
+late_now; is "  …and what comes late takes nothing from its holder" "$(git --git-dir "$R/parent.git" log -1 --format=%B refs/jsw/lock/landing | sed -n 's/^holder=//p')" "landing 163 (pc)"
+lt_lock landing "landing 163 (pc)" 700; late done 1 'git * push * --force-with-lease=refs/jsw/lock/landing:[0-9a-f]*'; CK_HOLDER="landing 164 (pc)" ck_go
+is "16b. a stale lock taken over, the answer lost: its own, and all lands" "$(lt_said); $(lt_locks)" "0|merged||acme/app#11 acme/parent#4; "
+
+# Two landings of two issues: the lock is one's, whatever comes late
+lt_world m6 app; late later 1 'git * push *refs/jsw/lock/landing*'; CK_HOLDER="landing 163 (pc)" ck_go; S=$(lt_said); late_now
+CK_HOLDER="landing 164 (pc)" ck_go
+is "16b. a lock that comes late, after its call ended: it holds others off as its landing's" "$S; $(lt_locks); $(lt_said)" "4|||; landing; 1|||"
+CK_HOLDER="landing 163 (pc)" ck_go; is "  …and that landing goes on with it" "$(lt_said); $(lt_locks)" "0|merged||acme/app#11 acme/parent#4; "
+
+# lock.sh's own answers, a story's hold included
+lt_mlock() { (cd "$MAIN" && JSW_HOLDER="$1" MAIN="$MAIN" bash -c 'SC_DIR="$1"; . "$SC_DIR/_jst_root.sh"; . "$SC_DIR/_jst_config.sh"; ROOT=$MAIN; ERRF=$(mktemp); cfg() { :; }
+    . "$SC_DIR/machine/lock.sh"; MLOCK_HOLD_FOR="$2"; shift 2; "$@"; rc=$?; echo "$rc $MLOCK_ERR"; rm -f "$ERRF"' _ "$P" "$2" "${@:3}") 2>/dev/null; }
+lt_holds() { git --git-dir "$R/parent.git" log -1 --format=%B refs/jsw/lock/landing 2>/dev/null | sed -n 's/^hold=//p'; }
+lt_world m7 app; lt_lock landing "landing 163 (pc)" 5 XX-40 100; late lost 1 'git * fetch * +refs/jsw/lock/landing:*'
+is "16b. somebody's lock whose holder can't be read: can't tell" "$(lt_mlock "landing 164 (pc)" XX-40 mlock_take landing)" \
+  "4 landing is locked (refs/jsw/lock/landing), and who holds it can't be read ($NOANS (main))"
+is "16b. a story's own landing busy under its hold: another landing of the story is refused" "$(lt_mlock "landing 164 (pc)" XX-40 mlock_take landing | sed 's/ since .*//')" "1 landing is locked by landing 163 (pc)"
+is "  …the same landing takes it over, the hold kept" "$(lt_mlock "landing 163 (pc)" XX-40 mlock_take landing); $(lt_holds)" "0 ; XX-40"
+git --git-dir "$R/parent.git" update-ref -d refs/jsw/lock/landing; late done 1 'git * push *refs/jsw/lock/landing*'
+is "16b. a story's hold taken, the answer lost: it is held" "$(lt_mlock "" XX-40 mlock_hold XX-40); $(lt_holds)" "0 ; XX-40"
+late done 1 'git * push *refs/jsw/lock/landing*'
+is "  …released, the answer lost: it is released" "$(lt_mlock "" XX-40 mlock_hold_end XX-40); $(lt_locks)" "0 ; "
+late lost 1 'git * push *refs/jsw/lock/landing*'
+is "  …no answer about it, and none there: can't tell" "$(lt_mlock "" XX-40 mlock_hold XX-40 | cut -c1-2)" "4 "
+fi   # section 16b
+
+if section 16c; then
+echo "16c. late answers: the lander's commit"
+# 29 December, landing 158: the member merged, the lander's commit pushed, then a slow fetch before the workspace's PR
+lt_world n1 app; late done 1 'git * push *:refs/heads/feature/XX-5*'; late lost 1 'git * ls-remote *refs/heads/feature/XX-5*'; ck_go; L=$(ck_h parent)
+is "16c. the lander's push done, no answer, and no word read back: the next read finds it, named as this call's, all landed" \
+  "$(lt_said); $(field "$OUT" landed)" "0|merged||acme/app#11 acme/parent#4; $L"
+lt_world n2 app; late done 1 'git * push *:refs/heads/feature/XX-5*'; ck_go
+is "16c. …read back at once: the same" "$(lt_said); $(field "$OUT" landed)" "0|merged||acme/app#11 acme/parent#4; $(ck_h parent)"
+lt_world n3 app; late lost 1 'git * push *:refs/heads/feature/XX-5*'; ck_go
+is "16c. the lander's push not done: read again and landed, one commit" \
+  "$(lt_said); $(field "$OUT" landed); $(git --git-dir "$R/parent.git" log --format=%s "$B5" | grep -c '^XX-5: land')" "0|merged||acme/app#11 acme/parent#4; $(ck_h parent); 1"
+lt_world n4 app; late done 1 'git * push *:refs/heads/feature/XX-5*'; late lost 1 'git * ls-remote *refs/heads/feature/XX-5*'
+# the workspace's fetch after the lander's push: the third of this call (its first read, the one after the member's merge)
+late pass 2 'git * fetch *+refs/jsw/posted/*'; late lost 1 'git * fetch *+refs/jsw/posted/*'; ck_go; L=$(ck_h parent)
+is "16c. 29 December: the member merged, the lander's commit pushed unanswered, then a slow fetch: unknown, all of it said" \
+  "$(lt_said); $(field "$OUT" merged | cut -d' ' -f2); $(ck_err)" \
+  "4||land acme/parent $L|acme/app#11; acme/app#11; fetch failed: $NOANS (acme/parent): acme/app#11 merged, the rest of the set isn't known: run it again"
+contract_is repos-merge merge-landed-unanswered "$(printf '%s\n' "$OUT" | sed "s/$(tip parent "$B5" | cut -c1-12)/89abcdef0123/; s/^entry=$ck_n user/entry=16 policy/; s/^\(merged=app acme\/app#11\) .*/\1 0123456789ab/")"
+ck_go; is "  …the next call finds the commit there, makes no other, and merges the workspace's PR last" \
+  "$(lt_said); $(git --git-dir "$R/parent.git" log --format=%s "$B5" | grep -c '^XX-5: land')" "0|merged||acme/app#11 acme/parent#4; 1"
+lt_world n5 app; late pass 2 'git * fetch *+refs/jsw/posted/*'; late lost 1 'git * fetch *+refs/jsw/posted/*'; ck_go; L=$(ck_h parent)
+is "16c. …the push answered, then the slow fetch: the commit is named as landed" "$(lt_said); $(field "$OUT" landed)" "4|||acme/app#11; $L"
+lt_world n6 app; late lost 9 'git * push *:refs/heads/feature/XX-5*'; ck_go
+is "16c. the lander's push never answered: can't tell, never refused" "$(field "$OUT" exit) $(ck_merges) $(field "$OUT" unanswered | cut -d' ' -f1,2); $(ck_err | grep -c 'nothing done')" "4 acme/app#11 land acme/parent; 0"
+late_off; ck_go; is "  …the next call lands it" "$(lt_said)" "0|merged||acme/app#11 acme/parent#4"
+lt_world n7 app; late lost 1 'gh api -X POST repos/acme/parent/statuses/*'; ck_go
+is "16c. the lander's own record unanswered: the commit is proven by the rule, and lands" "$(lt_said)" "0|merged||acme/app#11 acme/parent#4"
+
+# the workspace's PR opened by the lander, its answer lost
+lt_noroot() { mkworld "$1" app; ctl issue XX-5 Task "The fix"; push_change app "$B5" fix5.txt fix >/dev/null; ctl pr acme/app 11 "$B5" development; ck_okd "$(tip app "$B5")"; }
+lt_npr() { python3 -c "import json; print(len(json.load(open('$FAKE_STATE/gh.json'))['repos']['acme/parent']['prs']))"; }
+lt_noroot n8; late done 1 'gh pr create *'; ck_go; S=$(lt_said | cut -d'|' -f1,2); ck_go
+is "16c. the landing PR opened, its answer lost: one PR, and it lands" "$S; $(lt_said | cut -d'|' -f1,2); $(lt_npr); $(ck_merges | wc -w | tr -d ' ')" "0|merged; 0|merged; 1; 2"
+lt_noroot n9; late lost 1 'gh pr create *'; ck_go; S=$(lt_said | cut -d'|' -f1); late_off; ck_go
+is "16c. …not opened: never refused, and it is opened once" "$( [ "$S" = 1 ] && echo refused || echo ok ); $(lt_said | cut -d'|' -f1,2); $(lt_npr)" "ok; 0|merged; 1"
+
+# the lander by itself, and advance's
+lt_world n10 app; ctl merge acme/app 11 >/dev/null; late done 1 'git * push *:refs/heads/feature/XX-5*'; late lost 1 'git * ls-remote *refs/heads/feature/XX-5*'
+OUT=$(rp "$MAIN" land XX-5 --role reviewer)
+is "16c. repos.sh land: a push done and unanswered is landed, its commit named" "$(field "$OUT" result) $(field "$OUT" commit | cut -c1-12) $(field "$OUT" exit)" "landed $(ck_h parent) 0"
+lt_world n11 app; ctl merge acme/app 11 >/dev/null; late lost 9 'git * push *:refs/heads/feature/XX-5*'; OUT=$(rp "$MAIN" land XX-5 --role reviewer)
+is "16c. …never answered: unknown, never refused" "$(field "$OUT" result) $(field "$OUT" exit)" "unknown 4"
+lt_world n12 app; ctl merge acme/app 11 >/dev/null; late lost 1 'git * push *refs/jsw/lock/landing*'; OUT=$(rp "$MAIN" land XX-5 --role reviewer)
+is "16c. …no answer about the lock: unknown" "$(field "$OUT" result) $(field "$OUT" exit)" "unknown 4"
+late lost 1 'git * push *refs/jsw/lock/XX-5*'; OUT=$(rp "$MAIN" advance XX-5 --role executor)
+is "16c. advance, no answer about the lock: unknown" "$(field "$OUT" exit)" "4"
+fi   # section 16c
+
+if section 16d; then
+echo "16d. late answers: record review"
+# XX-8 with a member and the workspace's own PR: two heads, one verdict on each (29 December, run 1217)
+lt_rec() { mkworld "$1" app; ctl issue XX-8 Task "Recorded"; B8=feature/XX-8-recorded
+  push_change parent "$B8" work.txt w >/dev/null; push_change app "$B8" app.txt a >/dev/null
+  ctl pr acme/parent 51 "$B8" development; ctl pr acme/app 52 "$B8" development; W8="$WT/worktree-XX-8"
+  git -C "$MAIN" fetch -q origin; git -C "$MAIN" worktree add -q "$W8" -b "$B8" "origin/$B8" 2>/dev/null
+  cp "$MAIN/.jst/jira-sdlc-tools.local.env" "$W8/.jst/"; git -C "$W8" submodule -q update --init app 2>/dev/null
+  git -C "$W8/app" fetch -q origin; git -C "$W8/app" checkout -q -B "$B8" "origin/$B8"; HR=$(tip parent "$B8"); HM=$(tip app "$B8"); }
+lt_put() { OUT=$( (cd "$W8" && JSW_RUN="${1}" bash "$P/repos.sh" record review "$2" --role reviewer; echo "exit=$?") 2>&1 | grep -v '^repos:'); }
+lt_on() { python3 -c "import json; r=[s for s in json.load(open('$FAKE_STATE/gh.json'))['statuses'].get('$1', []) if s['context'] == 'jsw/review']; print(r[-1]['description'].split(' run ')[-1] if r else 'none')"; }
+lt_keys() { printf '%s\n' "$OUT" | grep -E '^(recorded|missing|unknown|exit)=' | cut -d' ' -f1 | paste -sd' ' -; }
+lt_rec o1; late done 1 "gh api -X POST repos/acme/parent/statuses/$HR *"; lt_put 1217 approved
+is "16d. 29 December: the first status written, answered too late: both recorded, both said" \
+  "$(lt_keys); $(lt_on "$HR") $(lt_on "$HM"); $(git --git-dir "$R/parent.git" log -1 --format=%B refs/jsw/posted/XX-8 | grep -c '^posted=')" "recorded=parent#51 recorded=app#52 exit=0; app:1217 app:1217; 2"
+lt_rec o2; late lost 1 "gh api -X POST repos/acme/parent/statuses/$HR *"; lt_put 1217 approved
+is "16d. the first not written, no answer: the second is tried all the same, and each is said" "$(lt_keys); $(lt_on "$HR") $(lt_on "$HM")" "recorded=app#52 missing=parent#51 exit=4; none app:1217"
+is "  …in one sentence, both sides" "$(field "$OUT" error)" \
+  "the verdict is on app#52 and not on parent#51 ($NOANS (acme/parent), and GitHub doesn't show it): run the same command again, it is safe"
+lt_put 1217 approved; is "  …the same command again records it" "$(lt_keys); $(lt_on "$HR") $(lt_on "$HM")" "recorded=parent#51 recorded=app#52 exit=0; app:1217 app:1217"
+lt_rec o3; late refused 1 "gh api -X POST repos/acme/parent/statuses/$HR *"; lt_put 1217 approved
+is "16d. the first refused by GitHub: the second is recorded, exit 1, GitHub's words" "$(lt_keys); $(field "$OUT" missing | cut -d' ' -f3-)" \
+  "recorded=app#52 missing=parent#51 exit=1; gh: Resource not accessible by personal access token (HTTP 403) (acme/parent)"
+lt_rec o4; late lost 1 "gh api -X POST repos/acme/parent/statuses/$HR *"; late lost 1 "gh api graphql *object(oid:*"; lt_put 1217 approved
+is "16d. it can't be read back either: said as not known" "$(lt_keys); $(field "$OUT" error)" \
+  "recorded=app#52 unknown=parent#51 exit=4; the verdict is on app#52 and whether it is on parent#51 isn't known ($NOANS (acme/parent)): run the same command again, it is safe"
+lt_rec o5; ctl status "$HR" jsw/review success "v1 approved · reviewer · run app:1200"; late lost 1 "gh api -X POST repos/acme/parent/statuses/$HR *"; lt_put 1217 approved
+is "16d. another run's verdict on that head isn't taken for this one's" "$(lt_keys); $(lt_on "$HR")" "recorded=app#52 missing=parent#51 exit=4; app:1200"
+lt_rec o6; ctl status "$HR" jsw/review success "v1 approved · reviewer · run app:1217" other-account; late lost 1 "gh api -X POST repos/acme/parent/statuses/$HR *"; lt_put 1217 approved
+is "16d. nor the same words from another account" "$(lt_keys)" "recorded=app#52 missing=parent#51 exit=4"
+lt_rec o7; ctl status "$HR" jsw/review failure "v1 changes requested · reviewer · run app:1217"; late lost 1 "gh api -X POST repos/acme/parent/statuses/$HR *"; lt_put 1217 approved
+is "16d. nor this run's other verdict" "$(lt_keys)" "recorded=app#52 missing=parent#51 exit=4"
+lt_rec o8; push_change app "$B8" app.txt moved >/dev/null; lt_put 1217 approved
+is "16d. a push between the review and the record: refused before any post" "$(field "$OUT" exit); $(lt_on "$HR") $(lt_on "$HM")" "1; none none"
+lt_rec o9; late lost 1 'git * push *refs/jsw/lock/XX-8*'; lt_put 1217 approved
+is "16d. no answer about the lock: unknown, nothing posted" "$(field "$OUT" exit); $(lt_on "$HR") $(lt_on "$HM")" "4; none none"
+lt_rec o10; late lost 9 "gh api -X POST repos/*/statuses/* *"; lt_put 1217 changes-requested
+is "16d. none written: both are named, never recorded" "$(lt_keys); $(printf '%s\n' "$OUT" | grep -c '^record=')" "missing=parent#51 missing=app#52 exit=4; 0"
+fi   # section 16d
 
 sections_check
 echo
