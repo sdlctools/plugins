@@ -3930,7 +3930,11 @@ for x in 'GraphQL: Base branch was modified. Review and try the merge again. (me
   i=$((i + 1)); lt_world "v5$i" app; printf '%s\n' "$x" > "$FAKE_STATE/late.says"; late said 1 'gh pr merge 11 *'; ck_go
   is "16. GitHub's own no, «${x:0:60}»: refused" "$(lt_said); $(ck_err | grep -c 'GitHub refused the merge')" "1|||; 1"
 done
-printf 'jst-gh: GITHUB_PAT_TOKEN is unset\n' > "$FAKE_STATE/late.says"; late said 1 'gh pr merge 11 *'; ck_go
+i=0; lt_world v6 app; late refused 1 'gh pr merge 11 *'; late lost 1 'gh api repos/acme/app/pulls/11 *'; ck_go
+is "16. GitHub's own no, and the pull request can't be read after it: unknown, but no merge of this call's is left unanswered" \
+  "$(lt_said); $(ck_err | grep -c 'GitHub refused the merge .*, and whether it has merged meanwhile')" "4|||; 1"
+ck_go; is "  …the next call merges it, once" "$(lt_said)" "0|merged||acme/app#11 acme/parent#4"
+lt_world v7 app; printf 'jst-gh: GITHUB_PAT_TOKEN is unset\n' > "$FAKE_STATE/late.says"; late said 1 'gh pr merge 11 *'; ck_go
 is "16. gh.sh's own refusal: GitHub was never asked, and that is said" "$(lt_said); $(ck_err)" "1|||; acme/app#11: the merge wasn't asked for (jst-gh: GITHUB_PAT_TOKEN is unset (acme/app))"
 
 # The words themselves (machine/fetch.sh), as gh, git, curl and ssh write them: an answer lost on the way, or GitHub's own no

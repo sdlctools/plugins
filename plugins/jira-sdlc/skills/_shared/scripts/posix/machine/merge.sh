@@ -165,7 +165,12 @@ mg_merge_one() {
   elif grep -q "^no answer from GitHub" "$ERRF"; then MG_ERR="$2#$3: $(mc_err)"
   else MG_ERR="$2#$3: no answer of GitHub's to the merge ($(mc_err))"; fi
   # a merge that went through and answered an error, or nothing at all: GitHub's own record says
-  pr=$(land_pr_read "$2" "$3") || { MG_ASKED="merge $2#$3 ${4:0:12}"; MG_ERR="$MG_ERR, and whether it went through can't be read ($(mc_err))"; return 4; }
+  if ! pr=$(land_pr_read "$2" "$3"); then
+    # after GitHub's own no nothing of this call's is on its way: only whether somebody else merged it isn't known
+    if [ -n "$no" ]; then MG_ERR="$MG_ERR, and whether it has merged meanwhile can't be read ($(mc_err))"
+    else MG_ASKED="merge $2#$3 ${4:0:12}"; MG_ERR="$MG_ERR, and whether it went through can't be read ($(mc_err))"; fi
+    return 4
+  fi
   if [ "$(printf '%s' "$pr" | cut -f3)" = true ] && [ "$(printf '%s' "$pr" | cut -f4)" != "" ]; then
     at=$(printf '%s' "$pr" | cut -f5); [ -z "$at" ] || [ "$at" = "$4" ] || return 3
     return 0
