@@ -3912,6 +3912,7 @@ lt_world v1 app; HA=$(ck_h app); H0=$(tip app "$B5")
 # lt_does <commands> — what a person does on GitHub meanwhile, as a script the stand-in for gh runs (late meanwhile, late before)
 lt_does() { { declare -f push_change ctl; printf "LAB='%s' R='%s' FAKES='%s' B5='%s'\n%s\n" "$LAB" "$R" "$FAKES" "$B5" "$1"; } > "$FAKE_STATE/meanwhile"; }
 lt_other() { field "$OUT" other; }
+lt_viewer() { python3 -c "import json; print(json.load(open('$FAKE_STATE/gh.json'))['viewer'])"; }   # this very account
 lt_does 'push_change app "$B5" fix5.txt byhand; ctl merge acme/app 11'
 late meanwhile 1 'gh pr merge 11 *'; ck_go
 is "16. merged by hand on another commit while the answer was awaited: not this call's, the head it asked for never merged by it" \
@@ -3929,7 +3930,11 @@ contract_is repos-merge merge-other "$(printf '%s\n' "$OUT" | ck_sub | sed "s/^e
 lt_world v9 app; HA=$(ck_h app); lt_does 'ctl merge acme/app 11'; late before 1 'gh pr merge 11 *'; ck_go
 is "16. …on the very commit, by a person: theirs too, by GitHub's name for who merged" \
   "$(printf '%s\n' "$OUT" | grep -c '^merged=app'); $(lt_other); $(lt_said)" "0; app acme/app#11 $HA ada; 0|merged||acme/parent#4"
-lt_world v10 app; lt_does "ctl merge acme/app 11 $(python3 -c "import json; print(json.load(open('$FAKE_STATE/gh.json'))['viewer'])")"; late before 1 'gh pr merge 11 *'; ck_go
+lt_world v14 app; HA=$(ck_h app); lt_does "push_change app '$B5' fix5.txt byhand; ctl merge acme/app 11 $(lt_viewer)"; late before 1 'gh pr merge 11 *'; ck_go
+is "16. …on another commit, by this very account: not this call's either, the commit alone tells" \
+  "$([ "$(ck_h app)" != "$HA" ] && echo moved) $(printf '%s\n' "$OUT" | grep -c '^merged=app'); $(lt_other); $(lt_said)" \
+  "moved 0; app acme/app#11 $(ck_h app) $(lt_viewer); 0|merged||acme/parent#4"
+lt_world v10 app; lt_does "ctl merge acme/app 11 $(lt_viewer)"; late before 1 'gh pr merge 11 *'; ck_go
 is "16. …on the very commit, by this account (an earlier call's, come late): told as merged" \
   "$(printf '%s\n' "$OUT" | grep -c '^merged=app acme/app#11 [0-9a-f]\{12\}$') $(lt_other); $(lt_said | cut -d'|' -f1,2)" "1 ; 0|merged"
 lt_world v11 app; HA=$(ck_h app); late lost 1 'gh api repos/acme/app/pulls/11 *'; ck_go
