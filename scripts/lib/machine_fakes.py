@@ -200,6 +200,14 @@ def gh_main(args):
         print(json.dumps({"id": row["id"], "state": row["state"], "context": row["context"], "description": row["description"],
                           "created_at": row["created"], "creator": {"login": row["creator"]}}))
         return 0
+    m = re.fullmatch(r"repos/([^/]+/[^/]+)/commits/([0-9a-f]{40})/statuses\?per_page=100", args[1] if len(args) > 1 and args[0] == "api" else "")
+    if m:   # every status of a commit, newest first, with its creator (record review's look at what is there, JSW-179)
+        slug, sha = m.groups()
+        log(f"gh {slug} statuses")
+        print(json.dumps([{"id": s.get("id", 0), "context": s["context"], "state": s["state"], "description": s["description"],
+                           "created_at": s.get("created", ""), "creator": {"login": s.get("creator", "bot")}}
+                          for s in reversed(gh_state()["statuses"].get(sha, [])) if not s.get("hidden")]))
+        return 0
     m = re.fullmatch(r"repos/([^/]+/[^/]+)/commits/([0-9a-f]{40})/(status|pulls)", args[1] if len(args) > 1 and args[0] == "api" else "")
     if m:   # a commit's combined status (no machine read uses it), or the PRs it is the merge commit of (land --check)
         slug, sha, what = m.groups()
@@ -240,7 +248,9 @@ def gh_main(args):
         print(json.dumps({"number": n, "state": "open" if p["state"] == "OPEN" else "closed",
                           "merged_at": "2026-12-02T00:00:00Z" if merged else None,
                           "merge_commit_sha": p.get("merge_oid") if merged else "e" * 40,   # an open PR's: a test merge
-                          "head": {"ref": p["head"]}, "base": {"ref": p["base"]}}))
+                          "head": {"ref": p["head"], "sha": p.get("head_oid") or git(repo["git"], "rev-parse", f"refs/heads/{p['head']}")},
+                          "merged_by": {"login": p.get("merged_by", "ada")} if merged else None,
+                          "base": {"ref": p["base"]}}))
         return 0
     if args[:2] == ["pr", "create"]:   # pr create -R <slug> --base <b> --head <h> --title <t> --body-file <f>
         opt = {args[i]: args[i + 1] for i in range(2, len(args) - 1) if args[i].startswith("-")}
@@ -267,16 +277,19 @@ def gh_main(args):
         st = gh_state()
         repo = st["repos"].get(slug)
         p = next((p for p in (repo or {}).get("prs", []) if p["number"] == n), None)
+        if p is not None and p["state"] == "MERGED":   # as the real gh (2.101.0): well, whatever commit was asked for, and no merge sent
+            print(f"! Pull request {slug}#{n} was already merged", file=sys.stderr)
+            return 0
         if p is None or p["state"] != "OPEN":
             print(f"gh: Pull request #{n} is not open", file=sys.stderr)
             return 1
         head = p.get("head_oid") or git(repo["git"], "rev-parse", f"refs/heads/{p['head']}")
         if opt.get("--match-head-commit") and opt["--match-head-commit"] != head:
-            print(f"gh: Head branch was modified. Review and try the merge again. (HTTP 409)", file=sys.stderr)
+            print("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)", file=sys.stderr)
             return 1
         p["head_oid"] = head
         p["merge_oid"] = merge_in_bare(repo["git"], p["head"], p["base"], f"Merge pull request #{n}")
-        p["state"] = "MERGED"
+        p["state"], p["merged_by"] = "MERGED", st["viewer"]
         st.setdefault("merges", []).append(f"{slug}#{n}")
         save("gh.json", st)
         return 0
@@ -561,6 +574,7 @@ def merge_in_bare(bare, head, base, message):
     """A real merge of <head> into <base> in the bare repo, through a scratch clone: the merge commit's sha."""
     # GitHub's own git: never one of the machine's calls a sweep fails (FAKE_GIT_NTH, FAKE_GIT_FAIL), nor counted as one
     env = {k: v for k, v in os.environ.items() if k not in ("FAKE_GIT_NTH", "FAKE_GIT_FAIL")}
+    env["FAKE_OWN"] = "1"  # nor one that answers late (JSW-179)
     with tempfile.TemporaryDirectory() as d:
         run = lambda *a: subprocess.run(a, cwd=d, env=env, capture_output=True, text=True, check=True)
         run("git", "clone", "-q", "-b", base, bare, ".")
@@ -584,12 +598,12 @@ def ctl(args):
             if len(a) > 4 and a[4]:
                 p["head_oid"] = a[4]
             repo["prs"].append(p)
-        elif cmd == "merge":                   # merge <slug> <number>: a real merge in the bare repo
+        elif cmd == "merge":                   # merge <slug> <number> [who, else ada]: a real merge in the bare repo, by hand
             repo = st["repos"][a[0]]
             p = next(p for p in repo["prs"] if p["number"] == int(a[1]))
             p["head_oid"] = p.get("head_oid") or git(repo["git"], "rev-parse", f"refs/heads/{p['head']}")
             p["merge_oid"] = merge_in_bare(repo["git"], p["head"], p["base"], f"Merge pull request #{a[1]}")
-            p["state"] = "MERGED"
+            p["state"], p["merged_by"] = "MERGED", a[2] if len(a) > 2 else "ada"
             print(p["merge_oid"])
         elif cmd == "prset":                   # prset <slug> <number> <field> <value|"">: last_oid, merge_oid, head_oid
             p = next(p for p in st["repos"][a[0]]["prs"] if p["number"] == int(a[1]))

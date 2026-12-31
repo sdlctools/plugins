@@ -15,7 +15,8 @@
 #       Landings run one at a time per project (refs/jsw/lock/landing, machine/lock.sh). A single repo has nothing
 #       to land: its PR's merge is the landing.
 #       Prints result= (landed, nothing, refused, unknown), key=, branch=, commit=, members=, pr=, record= (landed), reason=;
-#       exit 0 landed or nothing to do, 1 refused, 4 an unknown read (nothing written): contracts/repos-land.txt.
+#       exit 0 landed or nothing to do, 1 refused, 4 an unknown read (nothing written), or a write of the lander's that got
+#       no answer (JSW-179: run it again, it reads first): contracts/repos-land.txt.
 #
 #   land --check --commit <sha>
 #       Is <sha> (in the root) a lander commit, by the rule? Its subject is `<KEY>: land <members>`; it has one parent,
@@ -28,9 +29,36 @@
 #       why, only on a complete read), 4 unknown (a read that failed or came back partial, a fetch that failed, or one
 #       GitHub hasn't filled yet: read again).
 
-. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # fetch_again
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # github, fetch_again
 
 LAND_ROUNDS=3
+# A lander's push with no answer (JSW-179): the commit may be on the branch all the same. LAND_TRIED: those of this call not
+# found there yet, `<commit>:<branch>` each; LAND_PUSHED: the last one known to be there, which is this call's by name;
+# LAND_LOST: how many of the lander's writes got no answer (LAND_ROUNDS of them end the call as unknown, never refused).
+LAND_TRIED="" LAND_PUSHED="" LAND_LOST=0
+# land_found — one of LAND_TRIED is on its branch after all, as the read just made has it: 0, in LAND_PUSHED, recorded.
+land_found() {
+  local t
+  for t in $LAND_TRIED; do
+    git -C "$ROOT" merge-base --is-ancestor "${t%%:*}" "refs/remotes/origin/${t#*:}" 2>/dev/null || continue
+    LAND_PUSHED=${t%%:*}; LAND_TRIED=""; land_post "$LAND_PUSHED"; return 0
+  done
+  return 1
+}
+# land_post <commit> — jsw/land on the lander's commit (L_RECORD, kept in the ledger). Not posted: said, and never a
+# refusal: the rule proves the commit (land --check), the record is its readable trace.
+land_post() {
+  local out slug
+  slug=$(jq -r '.repos[] | select(.role == "root") | .slug' "$MC_DIR/facts.json")
+  L_RECORD="v1 landed · $L_KEY · $L_MEMBERS"
+  if out=$(github "$slug" bash "$GH_SH" api -X POST "repos/$slug/statuses/$1" -f state=success -f context=jsw/land \
+             -f description="$L_RECORD" 2>"$ERRF"); then
+    mlock_posted "$1 jsw/land $(printf '%s' "$out" | jq -r '.id // "-"') $(printf '%s' "$out" | jq -r '.created_at // ""')"
+  else
+    printf 'repos: landed %s, but its jsw/land status was not posted: %s (the commit is still a lander commit by the rule: land --check)\n' "${1:0:12}" "$(mc_err)" >&2
+    L_RECORD=""
+  fi
+}
 
 # --- the rule's local half: a commit's shape --------------------------------------------------------------------
 
@@ -54,7 +82,7 @@ land_shape_contains() {
   local rc miss
   miss=$(land_missing "$1" "$2" "$3") || { LS_ERR="$1: git can't tell whether ${2:0:12} and ${3:0:12} are here: $(mc_err)"; return 2; }
   if [ "$miss" != 0 ]; then
-    fetch_again $TMOUT_CMD git -C "$ROOT/$1" fetch -q origin 2>/dev/null \
+    github "$ROOT/$1" fetch_again git -C "$ROOT/$1" fetch -q origin 2>/dev/null \
       || { LS_ERR="$1: a commit isn't here and its fetch failed, so whether ${3:0:12} contains ${2:0:12} can't be read"; return 2; }
     miss=$(land_missing "$1" "$2" "$3") || { LS_ERR="$1: git can't tell whether ${2:0:12} and ${3:0:12} are here: $(mc_err)"; return 2; }
     [ "$miss" = 0 ] || return 1
@@ -251,20 +279,21 @@ land_named_pr() {
 # has it: empty when it has none (yet); 1 on a read that failed (ERRF).
 land_pr_indexed() {
   local out
-  out=$($TMOUT_CMD bash "$GH_SH" api "repos/$1/commits/$2/pulls" 2>"$ERRF") || return 1
+  out=$(github "$1" bash "$GH_SH" api "repos/$1/commits/$2/pulls" 2>"$ERRF") || return 1
   printf '%s' "$out" | jq -r --arg s "$2" '[.[] | select(.merge_commit_sha == $s and .merged_at != null)] | first // empty
     | .number | tostring' 2>/dev/null
 }
 
-# land_pr_read <slug> <n> — "head\tbase\tmerged\tmerge_commit_sha" of PR <n> (merged: true or false); 1 on a read that
+# land_pr_read <slug> <n> — "head\tbase\tmerged\tmerge_commit_sha\thead_sha\tmerged_by" of PR <n> (merged: true or false; a
+# merged PR's head stays the commit that merged; merged_by: the account, empty when GitHub names none); 1 on a read that
 # failed or is incomplete (ERRF): no head or base, no merged_at at all, or merged with no merge commit (JSW-102 review
 # 472: jq would default each missing field, and a partial answer read as a verdict).
 land_pr_read() {
   local out
-  out=$($TMOUT_CMD bash "$GH_SH" api "repos/$1/pulls/$2" 2>"$ERRF") || return 1
+  out=$(github "$1" bash "$GH_SH" api "repos/$1/pulls/$2" 2>"$ERRF") || return 1
   out=$(printf '%s' "$out" | jq -r 'select((.head.ref // "") != "" and (.base.ref // "") != "" and has("merged_at")
       and (.merged_at == null or (.merge_commit_sha // "") != ""))
-    | [.head.ref, .base.ref, (.merged_at != null | tostring), .merge_commit_sha // ""] | @tsv' 2>/dev/null)
+    | [.head.ref, .base.ref, (.merged_at != null | tostring), .merge_commit_sha // "", .head.sha // "", .merged_by.login // ""] | @tsv' 2>/dev/null)
   [ -n "$out" ] || { echo "answered no PR, or only part of one" > "$ERRF"; return 1; }
   printf '%s\n' "$out"
 }
@@ -288,7 +317,7 @@ v_land_check() {
   [ -n "$OPT_COMMIT" ] || die_usage "land --check needs --commit <sha>: the commit to check"
   command -v jq >/dev/null 2>&1 || die_usage "jq is required: install it"
   # origin/<base> decides a second parent and covers=: as last fetched, it may predate what landed (JSW-102).
-  fetch_again $TMOUT_CMD git -C "$ROOT" fetch -q origin 2>"$ERRF" \
+  github "$ROOT" fetch_again git -C "$ROOT" fetch -q origin 2>"$ERRF" \
     || { printf 'check=unknown: the root'"'"'s fetch failed: %s\n' "$(mc_err)"; exit 4; }
   c=$(git -C "$ROOT" rev-parse -q --verify "$OPT_COMMIT^{commit}" 2>/dev/null) \
     || { printf 'check=unknown: %s is no commit here (fetched from origin)\n' "$OPT_COMMIT"; exit 4; }
@@ -352,7 +381,7 @@ v_land_check() {
       elif ! is_issue_branch "$ROOT_BASE" && [ "$ROOT_BASE" != "$PROD_BRANCH" ] && [ "$base" != "$mbase" ] && [ "$base" != "$ROOT_BASE" ]; then
         printf '%s\t%s\t%s#%s\tmerged into %s, not %s'"'"'s base (%s)\n' "$m" "${sha:0:12}" "$m" "$n" "$base" "$m" "$mbase" >> "$ERRF.rows"
         why=${why:-"$m#$n merged into $base, not $m's base"}; rc=1
-      elif ! fetch_again $TMOUT_CMD git -C "$ROOT/$m" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF"; then
+      elif ! github "$ROOT/$m" fetch_again git -C "$ROOT/$m" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>"$ERRF"; then
         # Its origin/<base> as last fetched may predate the merge: whether the pointer is on it can't be read.
         printf '%s\t%s\t%s#%s\tunknown: the fetch of %s failed\n' "$m" "${sha:0:12}" "$m" "$n" "$base" >> "$ERRF.rows"
         unk=${unk:-"$m: the fetch of origin/$base failed ($(mc_err)): read again"}
@@ -523,10 +552,10 @@ The base is merged in: each pointer both sides moved keeps the commit that conta
 }
 
 # land_act <KEY> <unit> — land <unit> (decide's answer for KEY: its state, moves, land_base). 0 landed (L_*), 10
-# nothing to do (L_REASON), 75 the push was refused (read again), 1 refused (L_REASON), 4 a git read that failed
-# (L_REASON: unknown, nothing written, JSW-105).
+# nothing to do (L_REASON), 75 the push was refused, or a write of its got no answer (read again), 1 refused (L_REASON), 4 a
+# git read that failed (L_REASON: unknown, nothing written, JSW-105) or a write unanswered LAND_ROUNDS times (JSW-179).
 land_act() {
-  local key="$1" u="$2" state moves bb bt target tt rootpr rootopen rootmerged slug title jurl url body out rc
+  local key="$1" u="$2" state moves bb bt target tt rootpr rootopen rootmerged slug title jurl url body out rc now
   L_KEY=$key L_BRANCH="-" L_COMMIT="-" L_MEMBERS="-" L_PR="-" L_RECORD="" L_REASON=""
   state=$(printf '%s' "$u" | jq -r .state)
   if [ "$state" != landing ]; then
@@ -556,22 +585,24 @@ land_act() {
   if [ -n "$LAND_C" ]; then
     # Every pointer it records is on its member's origin (decide checked each merge commit's reach), so the
     # submodule check has nothing to add; the lease makes the push refuse a branch that moved since the read.
-    if ! $TMOUT_CMD git -C "$ROOT" -c push.recurseSubmodules=no push -q --force-with-lease="refs/heads/$target:${tt}" \
-           origin "$LAND_C:refs/heads/$target" 2>"$ERRF"; then
-      L_REASON="the push to $target was refused ($(mc_err)): read again"; return 75
+    github "$ROOT" git -C "$ROOT" -c push.recurseSubmodules=no push -q --force-with-lease="refs/heads/$target:${tt}" \
+           origin "$LAND_C:refs/heads/$target" 2>"$ERRF"; rc=$?
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ]; then L_REASON="the push to $target was refused ($(mc_err)): read again"; return 75; fi
+    if [ "$rc" -eq 124 ]; then   # the answer is what was lost, maybe not the push: origin's own branch says
+      L_REASON="the lander's push to $target: $(mc_err)"
+      now=$(github "$ROOT" git -C "$ROOT" ls-remote origin "refs/heads/$target" 2>/dev/null | awk '{ print $1; exit }')
+      if [ "$now" != "$LAND_C" ]; then
+        LAND_TRIED="${LAND_TRIED:+$LAND_TRIED }$LAND_C:$target"; LAND_LOST=$((LAND_LOST + 1))
+        [ "$LAND_LOST" -lt "$LAND_ROUNDS" ] || return 4
+        return 75
+      fi
     fi
+    LAND_PUSHED=$LAND_C LAND_TRIED=""
     # The push landed it: a tracking ref left behind is only a stale read, which the next fetch corrects (said, never a refusal)
     git -C "$ROOT" update-ref "refs/remotes/origin/$target" "$LAND_C" 2>"$ERRF" \
       || printf 'repos: landed %s, but git update-ref of origin/%s failed: %s (the next fetch reads it)\n' "${LAND_C:0:12}" "$target" "$(mc_err)" >&2
     L_COMMIT=$LAND_C
-    L_RECORD="v1 landed · $key · $L_MEMBERS"
-    if out=$($TMOUT_CMD bash "$GH_SH" api -X POST "repos/$slug/statuses/$LAND_C" -f state=success -f context=jsw/land \
-               -f description="$L_RECORD" 2>"$ERRF"); then
-      mlock_posted "$LAND_C jsw/land $(printf '%s' "$out" | jq -r '.id // "-"') $(printf '%s' "$out" | jq -r '.created_at // ""')"
-    else
-      printf 'repos: landed %s, but GitHub refused the jsw/land status: %s (the commit is still a lander commit by the rule: land --check)\n' "${LAND_C:0:12}" "$(mc_err)" >&2
-      L_RECORD=""
-    fi
+    land_post "$LAND_C"
   else
     L_MEMBERS=$(printf '%s' "$u" | jq -r '[.moves[].repo] | join(" ")')
     L_COMMIT=${tt:-$bt}
@@ -587,7 +618,13 @@ member pointers here. It merges last, by the same merge decision as the member P
 
 Jira: https://$jurl/browse/$key}"
     printf '%s\n' "$body" > "$MC_DIR/land.body"
-    url=$($TMOUT_CMD bash "$GH_SH" pr create -R "$slug" --base "$bb" --head "$target" --title "$title" --body-file "$MC_DIR/land.body" 2>"$ERRF" | tail -1)
+    out=$(github "$slug" bash "$GH_SH" pr create -R "$slug" --base "$bb" --head "$target" --title "$title" --body-file "$MC_DIR/land.body" 2>"$ERRF"); rc=$?
+    url=$(printf '%s\n' "$out" | tail -1)
+    if [ -z "$url" ] && [ "$rc" -eq 124 ]; then   # opened or not, the next read says
+      L_REASON="landed on $target; opening its PR: $(mc_err)"; LAND_LOST=$((LAND_LOST + 1))
+      [ "$LAND_LOST" -lt "$LAND_ROUNDS" ] || return 4
+      return 75
+    fi
     [ -n "$url" ] || { L_REASON="landed on $target, but opening its PR failed: $(mc_err): land again"; return 1; }
     L_PR=$url
   fi
@@ -660,10 +697,10 @@ land_r5() {
       keep-if-clean) RF_QA_KEEP=1 ;;
       ask) L_REASON="$BASE_BRANCH moved since $OPT_KEY's QA (JST_STORY_QA_ON_REFRESH=ask): the user decides: refresh keeping QA if the refresh is clean (repos.sh refresh $OPT_KEY --qa keep), or refresh and QA again (repos.sh refresh $OPT_KEY --qa again), then land"
            return 20 ;;
-      hold) mlock_hold "$OPT_KEY" || { L_REASON=$MLOCK_ERR; return 1; }; hold=1; [ -z "$MLOCK_HOLD_NEW" ] || L_HOLD_NEW=1 ;;
+      hold) mlock_hold "$OPT_KEY" || { rc=$?; L_REASON=$MLOCK_ERR; return "$rc"; }; hold=1; [ -z "$MLOCK_HOLD_NEW" ] || L_HOLD_NEW=1 ;;
     esac
   fi
-  mlock_take "$(jq -r '.story // .key' "$MC_DIR/facts.json")" || { ! land_hold_orphan || land_hold_undo; L_REASON=$MLOCK_ERR; return 1; }
+  mlock_take "$(jq -r '.story // .key' "$MC_DIR/facts.json")" || { rc=$?; L_REASON=$MLOCK_ERR; ! land_hold_orphan || land_hold_undo; return "$rc"; }
   refresh_act "$OPT_KEY"; rc=$?
   [ -z "$RF_DID" ] || L_HOLD_PUSHED=1
   mlock_release
@@ -686,8 +723,27 @@ land_r5() {
   esac
 }
 
+# land_lock <name> — the lock, or the lander ends: refused by who holds it, unknown when that isn't known.
+land_lock() { mlock_take "$1"; case $? in 0) ;; 4) L_REASON="$MLOCK_ERR: read again"; land_say unknown 4 ;; *) L_REASON=$MLOCK_ERR; land_say refused 1 ;; esac; }
+# land_carried <rc of rf_carry, rf_carry_qa> — a carried record not posted ends the lander: refused, or unknown.
+land_carried() {
+  [ "$1" != 0 ] || return 0
+  mlock_release; L_REASON=$RF_REASON
+  [ "$1" != 4 ] || land_say unknown 4
+  land_say refused 1
+}
+# land_named <KEY> — the lander's answer (L_*) for LAND_PUSHED, a commit of this call's that a later read found on its branch.
+land_named() {
+  local pr
+  L_COMMIT=$LAND_PUSHED L_REASON="landed; a write of the lander's got no answer from GitHub, and it is there"
+  pr=$(jq -r --arg k "$1" '.repos[] | select(.role == "root") | . as $r | [.prs[] | select(.key == $k and (.cross | not) and .state != "CLOSED")] | first // empty
+    | "https://github.com/\($r.slug)/pull/\(.number)\t\(.head)"' "$MC_DIR/facts.json")
+  [ -z "$pr" ] || { L_PR=${pr%%	*}; L_BRANCH=${pr#*	}; }
+  L_MEMBERS=$(git -C "$ROOT" log -1 --format=%s "$LAND_PUSHED" 2>/dev/null | sed 's/^[^:]*: land //'); L_RECORD="v1 landed · $1 · $L_MEMBERS"
+}
+
 v_land() {
-  local round rc u k list hold
+  local round rc u k list hold lk
   [ -n "$OPT_CHECK" ] && v_land_check
   mc_requires; mc_scratch
   L_KEY=$OPT_KEY
@@ -713,12 +769,12 @@ v_land() {
     # A verdict carried over a verified clean refresh, not posted on it yet (a re-post GitHub refused): posted first, then
     # read again, so the landing PR's head is covered by what is on GitHub (JSW-89).
     if jq -e '[.repos[] | select(.ok) | (.prs[] | select(.state == "OPEN" and .carry != null)), select(.story_qa_carry != null)] | length > 0' "$MC_DIR/facts.json" >/dev/null; then
-      mlock_take "$(jq -r '.story // .key' "$MC_DIR/facts.json")" || { L_REASON=$MLOCK_ERR; land_say refused 1; }
+      lk=$(jq -r '.story // .key' "$MC_DIR/facts.json"); land_lock "$lk"
       RF_OUT="" RF_REASON=""
       for k in $(jq -r '[.repos[] | select(.ok) | .prs[] | select(.state == "OPEN" and .carry != null) | .key] | unique | .[]' "$MC_DIR/facts.json"); do
-        rf_carry "$k" || { mlock_release; L_REASON="$RF_REASON"; land_say refused 1; }
+        rf_carry "$k"; land_carried $?
       done
-      rf_carry_qa || { mlock_release; L_REASON="$RF_REASON"; land_say refused 1; }   # the story's QA record (JSW-90)
+      rf_carry_qa; land_carried $?   # the story's QA record (JSW-90)
       mlock_release
       continue
     fi
@@ -729,20 +785,27 @@ v_land() {
       case "$rc" in 0|75) continue ;; 20) land_say nothing 0 ;; 4) land_say unknown 4 ;; *) land_say refused 1 ;; esac
     fi
     if [ "$(printf '%s' "$u" | jq -r .state)" = landing ]; then
-      mlock_take landing || { L_REASON=$MLOCK_ERR; land_say refused 1; }
+      land_lock landing
     fi
+    land_found || true   # named below, when nothing is left to land
     land_act "$OPT_KEY" "$u"; rc=$?
     case "$rc" in
       0)  [ "$OPT_KEY" != "$MLOCK_HOLD_FOR" ] || MLOCK_HOLD_END=$OPT_KEY   # the held story has landed: its hold ends
           mlock_release; land_say landed 0 ;;
-      10) mlock_release; land_say nothing 0 ;;
-      4)  mlock_release; L_REASON="$L_REASON: read again (an unknown read changes nothing)"; land_say unknown 4 ;;
-      75) mlock_release; [ "$round" -lt "$LAND_ROUNDS" ] && continue; land_say refused 1 ;;
+      10) mlock_release
+          [ -n "$LAND_PUSHED" ] || land_say nothing 0
+          land_named "$OPT_KEY"; land_say landed 0 ;;   # this call's lander landed it, and a write after it (or its own push) got no answer
+      4)  mlock_release; L_REASON="$L_REASON: read again"; [ "$LAND_LOST" != 0 ] || L_REASON="$L_REASON (an unknown read changes nothing)"
+          land_say unknown 4 ;;
+      75) mlock_release; [ "$round" -lt "$LAND_ROUNDS" ] && continue
+          [ "$LAND_LOST" = 0 ] || { L_REASON="$L_REASON: read again"; land_say unknown 4; }
+          land_say refused 1 ;;
       *)  mlock_release; land_say refused 1 ;;
     esac
   done
   # three rounds and still not landed: every round's refresh (R5) push was refused, or the story kept moving (a hold
   # whose refresh wrote nothing is dropped by land_say, and said)
+  if [ "${L_LAST:-}" = 75 ] && [ -n "$RF_LOST" ]; then L_REASON="the R5 refresh: $RF_REASON"; land_say unknown 4; fi
   if [ "${L_LAST:-}" = 75 ]; then L_REASON="the R5 refresh's push was refused $LAND_ROUNDS times (${RF_REASON:-the branch moved}): read again"
   else L_REASON="${L_REASON:-it moved under every one of $LAND_ROUNDS reads}: read again"; fi
   land_say refused 1

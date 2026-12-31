@@ -282,18 +282,21 @@ else ok "jira.sh: no -u/--user anywhere"; fi
 # gh.sh — what the app asks it, before a merge: gh's answer passes through as gh gave it.
 # The app's read of a head's jsw/review (core/records.py read_status builds the same query).
 REVIEW_Q='query { viewer { login } repository(owner: "acme", name: "app") { object(oid: "0123456789abcdef0123456789abcdef01234567") { ... on Commit { status { context(name: "jsw/review") { state description createdAt creator { login } } } } } } }'
+# who merged a PR, on which commit, and the app's own account: core/landing.py merged_pr asks the same
+MERGED_Q='query { viewer { login } repository(owner: "acme", name: "app") { pullRequest(number: 7) { mergedAt headRefOid mergedBy { login } } } }'
+MERGED_JQ='[.data.repository.pullRequest.mergedAt, .data.repository.pullRequest.headRefOid, .data.repository.pullRequest.mergedBy.login, .data.viewer.login] | @tsv'
 G="$LAB/gproj"; mkdir -p "$G/.jst"; git -C "$G" init -q; git -C "$G" remote add origin git@github.com:acme/app.git
 cp "$J/.jst/jira-sdlc-tools.env" "$J/.jst/.gitignore" "$G/.jst/"; cp "$J/.jst/jira-sdlc-tools.local.env" "$G/.jst/"
 mkdir -p "$LAB/gbin"
 { printf '#!/usr/bin/env bash\n[ "${GH_TOKEN:-}" = dummy ] || { echo "fake gh: no project PAT" >&2; exit 4; }\ncase "$*" in\n'
-  for c in actions-runs actions-jobs pr-view base-tip pr-merged-at review-status; do
+  for c in actions-runs actions-jobs pr-view base-tip pr-merged review-status; do
     case $c in
       review-status) a="api graphql -f query=$REVIEW_Q" ;;
       actions-runs) a='api repos/acme/app/actions/runs?head_sha=0123456789abcdef0123456789abcdef01234567&per_page=100' ;;
       actions-jobs) a='api repos/acme/app/actions/runs/501/jobs?per_page=100' ;;
       pr-view) a='pr view 7 -R acme/app --json files,additions,deletions,changedFiles,mergeable,mergeStateStatus,headRefOid' ;;
       base-tip) a='api repos/acme/app/branches/development --jq .commit.sha' ;;
-      pr-merged-at) a='api repos/acme/app/pulls/7 --jq .merged_at' ;;
+      pr-merged) a="api graphql -f query=$MERGED_Q --jq $MERGED_JQ" ;;
     esac
     printf '  "%s") cat <<'"'"'BODY'"'"'\n%s\nBODY\n  ;;\n' "$(printf '%s' "$a" | sed 's/[\\"$`]/\\&/g')" "$(contract_body gh "$c" | sed '/^exit=/d')"
   done
@@ -304,7 +307,7 @@ contract_run gh actions-runs ghx api "repos/acme/app/actions/runs?head_sha=01234
 contract_run gh actions-jobs ghx api "repos/acme/app/actions/runs/501/jobs?per_page=100"
 contract_run gh pr-view ghx pr view 7 -R acme/app --json files,additions,deletions,changedFiles,mergeable,mergeStateStatus,headRefOid
 contract_run gh base-tip ghx api repos/acme/app/branches/development --jq .commit.sha
-contract_run gh pr-merged-at ghx api repos/acme/app/pulls/7 --jq .merged_at
+contract_run gh pr-merged ghx api graphql -f "query=$MERGED_Q" --jq "$MERGED_JQ"
 contract_run gh review-status ghx api graphql -f "query=$REVIEW_Q"
 contract_run gh api-error ghx api repos/acme/app/actions/runs/999/jobs
 # What a head's checks read (JSW-178): each `ci-*` case's answers, the filtered list's then the plain one's, handed on by
@@ -330,6 +333,7 @@ ci_case() {   # ci_case <case> — its answers in place; prints nothing
   rm -f "$LAB"/cians/*; : > "$LAB/cians/asked"
   contract_body gh "$1" | sed -n '/^exit=/d; 1p' > "$LAB/cians/filtered"
   contract_body gh "$1" | sed -n '/^exit=/d; /^stderr: /d; 2p' > "$LAB/cians/plain"; [ -s "$LAB/cians/plain" ] || rm -f "$LAB/cians/plain"
+  [ -z "$(attr gh "$1" plain)" ] || : > "$LAB/cians/plain"   # asked for, and answered with nothing
   contract_body gh "$1" | grep '^stderr: ' > "$LAB/cians/fails"
 }
 ci_calls() {  # the two lists, as gh.sh hands them on: the plain one only when the case has an answer for it
@@ -344,7 +348,7 @@ ci_reads() {  # ci_reads <workflows> — mc_ci's reading, as a case's words: rea
 }
 for c in $(sed -n 's/^=== \(ci-[a-z-]*\) .*/\1/p' "$CONTRACTS_DIR/gh.txt"); do
   ci_case "$c"; contract_run gh "$c" ci_calls
-  words=$(sed -n "s/^=== $c //p" "$CONTRACTS_DIR/gh.txt"); want=${words%% *}; want=${want#want=}
+  words=$(sed -n "s/^=== $c //p" "$CONTRACTS_DIR/gh.txt"); words=${words% plain=empty}; want=${words%% *}; want=${want#want=}
   : > "$LAB/cians/asked"; got=$(ci_reads "$(printf '%s' "$want" | tr ',' ' ')")
   [ "$got" = "${words#* }" ] && ok "gh/$c: the machine reads it so (${words#* })" || no "gh/$c: want ${words#* }, mc_ci reads: $got"
   asked=filtered; if [ -f "$LAB/cians/plain" ] || [ -s "$LAB/cians/fails" ]; then asked="filtered plain"; fi
@@ -373,9 +377,11 @@ landing_reads() {
   grep -qF '"/api/v1/landings/$id/"' "$f" && echo 'GET /api/v1/landings/<id>/'
   grep -qF "jq -r .status \"\$RESP_FILE\")" "$f" && grep -qF 'landing: ., after' "$f" && echo 'reads .id .status .error'
   grep -qF '"/api/v1/issues/$(_enc "$landing")/work/"' "$f" && echo 'GET /api/v1/issues/<KEY>/work/'
-  grep -qF "'.landings[0].id // empty'" "$f" && echo 'reads .landings[0].id'
+  grep -qF "'.landings[0].id // empty'" "$f" && grep -qF '.landings[0] | ' "$f" && grep -qF '(.created //' "$f" && echo 'reads .landings[0].id .landings[0].created'
   grep -qF '_request POST "/api/v1/issues/$(_enc "$1")/merge/"' "$f" && echo 'POST /api/v1/issues/<KEY>/merge/'
   grep -qF "its id is wait --landing's" "$f" && echo 'reads .id'
+  grep -qF 'events/?types=landing.queued&after=$cursor' "$f" && grep -qF 'select(.payload.key == $k) | .subject_id' "$f" \
+    && echo 'event landing.queued .subject_id .payload.key'
 }
 contract_run jsw-api landing landing_reads
 # JSW-92: what entry check calls and sends (jsw.sh), and what repos.sh's guard reads of the answer (user_entry).

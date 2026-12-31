@@ -15,7 +15,14 @@
 # 404, which jsw says is an older app (exit 4). Its `landings` (JSW-116: the ones the session asked for with `jsw
 # merge`, and the user's on an issue one of its runs worked) and landing.queued's key are the same for landings; an app
 # without them has no `landings` key, read as none. `landing` (JSW-116) is what `wait --landing` reads (a landing by
-# its id, an issue's newest landing by its work) and the id `merge` prints, the landing the app queued. `entry-confirm` (JSW-92) is what `entry check` calls and repos.sh's
+# its id, an issue's newest landing by its work) and the id `merge` prints, the landing the app queued. The app checks a
+# merge in full before it queues it, and goes on when the caller has left (JSW-179): when no answer comes in time, or the
+# connection breaks off, `merge` reads landing.queued's events once, those after a cursor it took before it asked, prints
+# the landing one of them queued for this key (exit 0), and otherwise says "asked, not confirmed yet" with exit 10 and the
+# command that waits for it, `wait --landing KEY --queued-after <that cursor>`: the same events, a landing from before the
+# question never taken for its answer (a KEY alone is the issue's newest landing, said with its `created`), never
+# that no app answers (exit 6: nobody there, so nothing was asked). Asked again it queues no second landing: 409, the live
+# one named. `entry-confirm` (JSW-92) is what `entry check` calls and repos.sh's
 # guard reads before any user command run through the app's entry (contracts/user-entry.txt): the route and query, the
 # one header it sends (the entry's secret, never a token), and the answer's keys; the app refuses (409) anything but an
 # unused entry of that command and key, asked by its own job alone, and answers 404 for no such entry.
@@ -95,9 +102,10 @@ exit=0
 GET /api/v1/landings/<id>/
 reads .id .status .error
 GET /api/v1/issues/<KEY>/work/
-reads .landings[0].id
+reads .landings[0].id .landings[0].created
 POST /api/v1/issues/<KEY>/merge/
 reads .id
+event landing.queued .subject_id .payload.key
 exit=0
 
 === playground

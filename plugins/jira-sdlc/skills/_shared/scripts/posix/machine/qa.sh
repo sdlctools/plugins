@@ -40,7 +40,7 @@
 # contract: record-qa (contracts/record-qa.txt): record qa posts it; read back by the machine (facts.jq qa_of) and by jira-sdlc-web core/machine.py (parse_record).
 # contract: story-findings (contracts/story-findings.txt): record finding, dismiss and fixes write its lines; read by facts.jq (findings_of) and by jira-sdlc-web core/machine.py (parse_finding).
 
-. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # fetch_again
+. "$(dirname "${BASH_SOURCE[0]}")/fetch.sh"   # github, fetch_again
 
 QD="" QS="" QK="" QC_ID=""
 
@@ -95,10 +95,10 @@ QR_OLD="" QR_LINES=""
 # qr_read <story> — the record as origin has it: QR_OLD its commit (empty: none yet), QR_LINES its lines. 4 a read failed.
 qr_read() {
   local ref="refs/jsw/qa/$1" out
-  out=$($TMOUT_CMD git -C "$ROOT" ls-remote origin "$ref" 2>"$ERRF") || return 4
+  out=$(github "$ROOT" git -C "$ROOT" ls-remote origin "$ref" 2>"$ERRF") || return 4
   QR_OLD=$(printf '%s\n' "$out" | awk '{ print $1; exit }'); QR_LINES=""
   [ -n "$QR_OLD" ] || return 0
-  fetch_again $TMOUT_CMD git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" || return 4
+  github "$ROOT" fetch_again git -C "$ROOT" fetch -q origin "+$ref:$ref" 2>"$ERRF" || return 4
   QR_LINES=$(git -C "$ROOT" log -1 --format=%B "$QR_OLD" 2>"$ERRF") || return 4
   QR_LINES=$(printf '%s\n' "$QR_LINES" | grep -E '^(result|round|again)='; true)
 }
@@ -107,7 +107,7 @@ qr_write() {
   local ref="refs/jsw/qa/$1" t c
   t=$(git -C "$ROOT" mktree </dev/null 2>"$ERRF") || return 1
   c=$(printf 'jsw qa %s\n\n%s\n' "$1" "$(printf '%s\n' "$2" | tail -n 200)" | git -C "$ROOT" commit-tree "$t" 2>"$ERRF") || return 1
-  $TMOUT_CMD git -C "$ROOT" push -q --force-with-lease="$ref:$QR_OLD" origin "$c:$ref" 2>"$ERRF" || return 1
+  github "$ROOT" git -C "$ROOT" push -q --force-with-lease="$ref:$QR_OLD" origin "$c:$ref" 2>"$ERRF" || return 1
   git -C "$ROOT" update-ref "$ref" "$c" 2>/dev/null \
     || printf 'repos: recorded the QA result, but the local %s could not be moved: the next fetch brings it\n' "$ref" >&2
   return 0
@@ -142,7 +142,7 @@ qa_post() {
                      and $x.story_qa.creator == $x.viewer and ($x.story_qa.description | startswith($m)))
             | $x.story_qa.created' "$MC_DIR/facts.json")
     if [ -n "$cur" ]; then printf 'recorded=%s %s %s exists\n' "$label" "${sha:0:12}" "$2"; continue; fi
-    out=$($TMOUT_CMD bash "$GH_SH" api -X POST "repos/$slug/statuses/$sha" -f state="$2" -f context=jsw/qa -f description="$3" 2>"$ERRF") \
+    out=$(github "$slug" bash "$GH_SH" api -X POST "repos/$slug/statuses/$sha" -f state="$2" -f context=jsw/qa -f description="$3" 2>"$ERRF") \
       || fail "$label: GitHub refused the jsw/qa status: $(awk 'NF { print; exit }' "$ERRF")"
     printf '%s' "$out" | jq -e --arg s "$2" --arg d "$3" '.state == $s and .context == "jsw/qa" and .description == $d' >/dev/null 2>&1 \
       || fail "$label: GitHub's answer to the post isn't the status sent: $(printf '%s' "$out" | head -c 200)"
@@ -177,7 +177,7 @@ v_record_qa() {
   heads=$(qa_heads); [ -n "$heads" ] || fail "$QK has no head to record on"
   [ "$result" = override ] || qa_checked_out "$heads"
   round=$(qs .qa_round.next_round)
-  mlock_take "$QK" || fail "$MLOCK_ERR"
+  mlock_need "$QK"
   printf 'story=%s\nround=%s\n' "$QK" "$round"
   if [ -n "$OPT_PLAN" ]; then
     plans=$(qs '.qa_round.plans | join(" ")')
@@ -238,7 +238,7 @@ v_record_finding() {
   printf 'story=%s\n' "$QK"
   cid=$(qa_comment_id "$first")
   if [ -n "$cid" ]; then printf 'finding=%s exists\n' "$cid"; exit 0; fi
-  mlock_take "$QK" || fail "$MLOCK_ERR"
+  mlock_need "$QK"
   qa_comment "$QK" "$first" "Recorded by ${REC_RUN:-hand} (repos.sh record finding): the run that found it never fixes it; the user takes it into a fixes feature, or dismisses it." \
     || qa_said $? "the finding"
   mlock_release
@@ -256,7 +256,7 @@ v_dismiss() {
   if [ -n "$cid" ]; then printf 'dismissed=%s\ncomment=%s\n' "$id" "$cid"; exit 0; fi
   printf '%s' "$QS" | jq -e --arg i "$id" 'any(.findings[]; .id == $i)' >/dev/null \
     || fail "$id is no open finding of $QK (repos.sh story $QK lists them)"
-  mlock_take "$QK" || fail "$MLOCK_ERR"
+  mlock_need "$QK"
   qa_comment "$QK" "Finding dismissed: $id · $reason" "Dismissed by the user (repos.sh dismiss, user.sh dismiss): never checked again." \
     || qa_said $? "the dismissal"
   mlock_release
@@ -325,7 +325,7 @@ v_fixes() {
     done
     sel=$(printf '%s\n' $sel | awk 'NF' | paste -sd, -)
   fi
-  mlock_take "$QK" || fail "$MLOCK_ERR"
+  mlock_need "$QK"
   if [ -z "$fx" ]; then
     # its description records what it takes (`Findings: <ids>`, or none): a re-run takes that, and nothing else
     { printf 'Fixes what QA round %s of the story %s found (stories-spec.md §9): an ordinary feature of the story, built, reviewed and merged like any, its QA plan (docs/qa/<KEY>.md) checking each item below.\n' "$round" "$QK"
@@ -372,10 +372,10 @@ v_release_hold() {
   if [ -z "$ML_OLD" ] || [ -z "$(ml_field hold)" ]; then
     # no hold: released already. A release whose released line didn't post (it stopped after mlock_hold_end) gets it now.
     if [ -z "$gid" ] || [ -n "$cid" ]; then printf 'hold=none\n'; exit 0; fi
-    mlock_take "$QK" || fail "$MLOCK_ERR"
+    mlock_need "$QK"
   else
     [ "$(ml_field hold)" = "$QK" ] || fail "the landing lock is held for $(ml_field hold), not $QK: release-hold names the held story"
-    mlock_take "$QK" || fail "$MLOCK_ERR"
+    mlock_need "$QK"
     if [ -z "$gid" ]; then
       qa_comment "$QK" "$going" "The user's release-hold (repos.sh release-hold) is releasing the landing lock held for $QK's QA (JST_STORY_QA_ON_REFRESH=hold): a \"Landing hold released\" line follows once it is released, never before." \
         || { rc=$?; mlock_release; qa_said "$rc" "the release's reason (nothing released: run it again)"; }

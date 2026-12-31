@@ -16,7 +16,8 @@
 # for a person, never parsed). Exit 0: landed, or nothing to do (not landing: the issue's state and reason; a single
 # repo: its PR's merge is the landing). Exit 1: refused (the lock held, a push or a PR that failed, a git write building
 # the commit that failed, a pointer neither side of which contains the other). Exit 4: unknown (a read that wasn't
-# complete, a git read building the commit included: nothing written). Exit 2: usage.
+# complete, a git read building the commit included: nothing written; or no answer from GitHub to
+# the lock, or to a write of the lander's, which may be there all the same: run it again, it reads first, JSW-179). Exit 2: usage.
 # `repos.sh land --check --commit <sha> [--base <b>]`: is <sha> (in the root) a lander commit, by the rule? Its
 # subject `<KEY>: land …`; one parent and nothing changed but member pointers, or two (the root branch, then a commit
 # on origin/<--base>: only the base is ever merged in) whose merge conflicts on member pointers only and differs from

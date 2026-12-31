@@ -14,6 +14,8 @@
 # new head, adding ` · kept over a clean refresh of <the old head, 12 hex>`. Valid only when the context and the
 # version (v1) are known, the state agrees with the verdict, and the creator is the project's bot account (the PAT's);
 # the app also checks that `app:<id>` is a reviewer run it started for that issue (a `session:` record isn't one).
+# A repeat of the command (a head was missing) records nothing once another run's verdict came after this run's on a head
+# of the set (JSW-179): the newest status wins, so it would take that verdict back.
 # Anything else reads invalid: the machine's `stopped code=record-invalid`, the app's `record_invalid` outcome. Reads
 # after writes: the lock's release keeps each status posted in refs/jsw/posted/<STORY> on the root's origin, and a
 # read that doesn't show it yet is unknown (read again). The review report itself stays a Jira comment, never parsed.

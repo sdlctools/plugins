@@ -117,7 +117,10 @@ is "each machine/ file that fetches has fetch_again when sourced alone" "$alone"
 echo "3. merge.sh's endings"
 # What v_merge calls, played: S is the case's folder. S/reads: one line per read, "<state> <repo:slug#n,…>" (the open
 # PRs), "unknown <why>" or "refuse <why>" (MC_REFUSE); the last line answers every read after it. S/merges: how each
-# GitHub merge ends, by "slug#n" (ok when unnamed): refused, or lost (an error, and the PR can't be read back).
+# GitHub merge ends, by "slug#n" (ok when unnamed): refused; lost (an error, and the PR can't be read back); or answered too
+# late (JSW-179, item 1241): late (merged, and no answer), unmade (not merged, and no answer), other (merged meanwhile, on
+# another head), already (the same, and the call ends well, as gh's does on a merged PR), unread (it ends well, and the PR can't
+# be read back). S/found: a lander's commit whose push got no answer, found by the second read.
 # S/advance: repos.sh advance's exit and output.
 mkdir -p "$LAB/sc"; ln -s "$POSIX/machine" "$LAB/sc/machine"
 cat > "$LAB/sc/repos.sh" <<'E'
@@ -128,13 +131,19 @@ cat > "$LAB/sc/gh.sh" <<'E'
 # pr merge <n> -R <slug> …
 echo "merge $5#$3" >> "$S/log"
 how=$(sed -n "s|^$5#$3 ||p" "$S/merges" 2>/dev/null)
-[ -z "$how" ] || { echo "HTTP 502" >&2; exit 1; }
+case "$how" in
+  ""|unread) ;;
+  already) echo "! Pull request $5#$3 was already merged" >&2 ;;
+  late|unmade) exit 124 ;;   # as `timeout` ends a call at its limit: no word
+  lost) echo "HTTP 502" >&2; exit 1 ;;
+  *) echo "GraphQL: Pull Request is not mergeable (mergePullRequest)" >&2; exit 1 ;;
+esac
 E
 play() (   # play <case> — v_merge on S's script; its output, then exit=<code>
   export S="$LAB/case-$1"; shift
   ROOT="$LAB/w" SC_DIR="$LAB/sc" GH_SH="$LAB/sc/gh.sh" TMOUT_CMD="" ERRF="$S/err" MC_DIR="$S/mc" LAND_ROUNDS=3
   OPT_KEY=XX-5 OPT_ROLE=reviewer OPT_LANDFLAG="" JSW_USER_SH=1 MACHINE_JQ=""
-  MC_REFUSE="" MLOCK_HELD="" MLOCK_MORE="" MLOCK_HOLD_FOR="" MLOCK_HOLD_END="" MLOCK_ERR="" LAND_C="" L_REASON="" L_HOLD="" L_HOLD_NEW="" L_REFRESHED="" L_PRE=""
+  MC_REFUSE="" MLOCK_HELD="" MLOCK_MORE="" MLOCK_HOLD_FOR="" MLOCK_HOLD_END="" MLOCK_ERR="" LAND_C="" LAND_TRIED="" LAND_PUSHED="" LAND_LOST=0 RF_LOST="" L_REASON="" L_HOLD="" L_HOLD_NEW="" L_REFRESHED="" L_PRE=""
   mkdir -p "$MC_DIR"; : > "$ERRF"
   mc_err() { awk 'NF { print; exit }' "$ERRF"; }
   mc_requires() { :; }; mc_scratch() { :; }
@@ -159,13 +168,19 @@ play() (   # play <case> — v_merge on S's script; its output, then exit=<code>
       + (if $st == "approved" or $st == "merging" then {action: "merge", who: "user"} else {action: "-", who: "-"} end)
       + {rows: [.repos[] | {repo: .repo, review: "success", ci: "green", head: "aaaaaaaaaaaa"}]}' "$MC_DIR/facts.json"
   }
-  land_act() { LAND_C=cccccccccccccccc; echo land >> "$S/log"; L_REASON=$(cat "$S/lander" 2>/dev/null); [ -z "$L_REASON" ] || { LAND_C=""; return 4; }; }
+  land_act() {
+    LAND_C=cccccccccccccccc; echo land >> "$S/log"; L_REASON=$(cat "$S/lander" 2>/dev/null)
+    if [ -e "$S/found" ]; then LAND_TRIED="$LAND_C:feature/x"; return 75; fi
+    if [ -z "$L_REASON" ]; then LAND_PUSHED=$LAND_C; else LAND_C=""; return 4; fi
+  }
+  land_found() { [ -n "$LAND_TRIED" ] && [ "$(cat "$S/found")" = yes ] || return 1; LAND_PUSHED=${LAND_TRIED%%:*}; LAND_TRIED=""; }
   land_pr_read() {
     local how; how=$(sed -n "s|^$1#$2 ||p" "$S/merges" 2>/dev/null)
     case "$how" in
-      lost) echo "HTTP 502 again" > "$ERRF"; return 1 ;;
-      refused) printf 'h\tdevelopment\tfalse\t\n' ;;
-      *) printf 'h\tdevelopment\ttrue\tbbbbbbbbbbbbbbbb\n' ;;
+      lost|unread) echo "HTTP 502 again" > "$ERRF"; return 1 ;;
+      refused|unmade) printf 'h\tdevelopment\tfalse\t\taaaaaaaaaaaaaaaa\n' ;;
+      other|already) printf 'h\tdevelopment\ttrue\tbbbbbbbbbbbbbbbb\tdddddddddddddddd\tada\n' ;;
+      *) printf 'h\tdevelopment\ttrue\tbbbbbbbbbbbbbbbb\taaaaaaaaaaaaaaaa\n' ;;
     esac
   }
   . "$POSIX/machine/merge.sh"
@@ -242,17 +257,66 @@ is "a member merged, then the lander's read fails: the same" "$(play lander | ta
 exit=4"
 
 mk nothing "unknown $LOCK"
-is "nothing merged, the first read fails: nothing done, as before" "$(play nothing)" "key=XX-5
-error=$LOCK: nothing done, run it again
+is "nothing merged, the first read fails: this call merged nothing" "$(play nothing)" "key=XX-5
+error=$LOCK: this call merged nothing, run it again
 exit=4"
 
 mk refused "approved .:acme/parent#4"; echo "acme/parent#4 refused" > "$LAB/case-refused/merges"
 is "GitHub refuses the merge: refused, as before" "$(play refused)" "key=XX-5
-error=acme/parent#4: GitHub refused the merge (HTTP 502)
+error=acme/parent#4: GitHub refused the merge (GraphQL: Pull Request is not mergeable (mergePullRequest) (acme/parent))
 exit=1"
 
 mk lost "approved .:acme/parent#4"; echo "acme/parent#4 lost" > "$LAB/case-lost/merges"
 is "a merge's answer is lost and the PR can't be read: unknown, never refused" "$(play lost | tail -1):$(play lost | grep -c "whether it went through can't be read")" "exit=4:1"
+
+# 29 December (JSW-179): no answer in time, whether GitHub did it or not
+mk late "approved app:acme/app#11
+landing .:acme/parent#4
+merging .:acme/parent#4
+merged"; echo "acme/app#11 late" > "$LAB/case-late/merges"
+is "a merge went through, its answer came too late: told as merged once, and the set lands" \
+  "$(play late):$(grep -c 'merge acme/app#11' "$LAB/case-late/log")" "$H:1"
+
+mk unmade "approved app:acme/app#11"; echo "acme/app#11 unmade" > "$LAB/case-unmade/merges"
+is "a merge got no answer, and GitHub doesn't show it: unknown, named, asked once" "$(play unmade):$(grep -c merge "$LAB/case-unmade/log")" "key=XX-5
+unanswered=merge acme/app#11 aaaaaaaaaaaa
+error=acme/app#11: no answer from GitHub in 30 s (acme/app), and GitHub doesn't show it as merged: it may still go through, run it again
+exit=4:1"
+
+mk unmade2 "merging .:acme/parent#4"; echo "acme/parent#4 unmade" > "$LAB/case-unmade2/merges"
+is "…the workspace's, once the members have merged before: never refused" "$(play unmade2 | tail -1)" "exit=4"
+
+mk other "approved app:acme/app#11
+merging .:acme/parent#4
+merged"; echo "acme/app#11 other" > "$LAB/case-other/merges"
+is "it merged meanwhile on another head: not told as this call's, read again" "$(play other | grep merged=)" "merged=. acme/parent#4 bbbbbbbbbbbb"
+
+mk already "approved app:acme/app#11
+merging .:acme/parent#4
+merged"; echo "acme/app#11 already" > "$LAB/case-already/merges"
+is "…the call itself ends well: the same, and whose it is" "$(play already | grep -E '^(merged|other)=')" "other=app acme/app#11 dddddddddddd ada
+merged=. acme/parent#4 bbbbbbbbbbbb"
+
+mk endswell "approved app:acme/app#11"; echo "acme/app#11 unread" > "$LAB/case-endswell/merges"
+is "the call ends well and the PR can't be read back: unknown, named, never told as merged" "$(play endswell)" "key=XX-5
+unanswered=merge acme/app#11 aaaaaaaaaaaa
+error=acme/app#11: the merge call ended well, and whether it went through can't be read (HTTP 502 again), run it again
+exit=4"
+
+mk found "approved app:acme/app#11
+landing .:acme/parent#4
+merging .:acme/parent#4
+merged"; echo yes > "$LAB/case-found/found"
+is "the lander's push got no answer, and the next read finds its commit: named as landed, all landed" "$(play found)" "$H"
+
+mk notfound "approved app:acme/app#11
+landing .:acme/parent#4
+unknown no answer from GitHub in 30 s (acme/parent)"; echo no > "$LAB/case-notfound/found"
+is "…and the next read gets no answer either: unknown, the member named, the commit too" "$(play notfound)" "key=XX-5
+merged=app acme/app#11 bbbbbbbbbbbb
+unanswered=land acme/parent cccccccccccc
+error=no answer from GitHub in 30 s (acme/parent): acme/app#11 merged, the rest of the set isn't known: run it again
+exit=4"
 
 mk rerun "merged"
 is "a second run once all merged: merged, nothing merged again" "$(play rerun):$(grep -c merge "$LAB/case-rerun/log")" "key=XX-5
