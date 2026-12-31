@@ -322,7 +322,8 @@ mc_ci_after() {
     '[$v | splits("[ \t]+") | select(length > 0) | ltrimstr(".:") | select(contains(":") | not)] | unique') || return 1
   [ "$items" != "[]" ] || { printf '[]'; return 0; }
   files=$(git -C "$1" ls-tree --name-only "refs/remotes/origin/$2" -- .github/workflows/ 2>/dev/null) || return 1
-  names=$(git -C "$1" grep -hE '^name:' "refs/remotes/origin/$2" -- .github/workflows/ 2>/dev/null); rc=$?
+  # no grep setting of the user's may change what is read
+  names=$(git -C "$1" -c grep.lineNumber=false -c grep.column=false -c color.grep=false grep -hE '^name:' "refs/remotes/origin/$2" -- .github/workflows/ 2>/dev/null); rc=$?
   [ "$rc" -le 1 ] || return 1
   jq -nc --argjson items "$items" --arg f "$files" --arg n "$names" '
     ([$f | split("\n")[] | split("/") | last]
