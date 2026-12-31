@@ -1383,7 +1383,10 @@ jsw [--url URL] <command>
 - Exit codes: `0` ok · `1` unexpected · `2` usage · `3` auth (401) · `4` not found ·
   `5` refused, with its reason (a 429, too many calls, too) · `6` the app unreachable ·
   `7` a version mismatch · `8` the user denied the sign-in · `9` a sign-in request
-  nobody answered.
+  nobody answered · `10` the app was asked and didn't answer in time, or broke off: it may
+  have done it, or still do (`6` is only nobody there: nothing was asked). `merge` then prints
+  the landing queued since it asked, exit 0, or says "asked, not confirmed yet" with the
+  command that shows it, `jsw wait --landing KEY`: look before asking again.
   Tests: `jsw.test.sh`, against a stub server.
 
 ### A run's environment

@@ -388,6 +388,18 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/api/v1/projects/p/backlog/") or p.startswith("/api/v1/projects/p/ideas/"):
             return self.send(201 if m == "POST" else 200, {"ok": True, "method": m, "path": p, "body": body})
         if re.fullmatch(r"/api/v1/issues/[^/]+/merge/", p):
+            slow = CONFIG.get("merge_slow")  # JSW-179: no answer in time; "queued": it queues it before the caller leaves
+            if slow:
+                if slow == "queued":
+                    with LOCK:
+                        EVENTS.append({"id": (EVENTS[-1]["id"] if EVENTS else 0) + 1, "type": "landing.queued",
+                                       "subject_type": "Landing", "subject_id": 51, "created": "",
+                                       "payload": {"key": p.split("/")[4]}})
+                if slow == "dropped":  # it breaks off: the connection closed with no answer
+                    self.close_connection = True
+                    return None
+                time.sleep(3)
+                return None
             if CONFIG.get("merge"):  # JSW-116: the app's answer is the landing it queued
                 return self.send(201, {"id": 51, "issue_key": p.split("/")[4], "status": "queued", "after": []})
             return self.send(404, "<h1>Not Found</h1>", "text/html")
@@ -1113,6 +1125,25 @@ has "it says merge by policy isn't here yet" "JSW-44" "$(cat "$ERR")"
 stub config '{"merge": true}'
 JSW_TOKEN=tok-1 J merge JSW-3 >"$OUT" 2>"$ERR"; rc "merge -> 0" 0 $?
 eq "it prints the landing it queued: its id is wait --landing's (JSW-116)" "51:queued" "$(jq -r '"\(.id):\(.status)"' "$OUT")"
+stub config '{"merge": false}'
+
+# 10a. merge, the app not answering in time (JSW-179, item 1249): what is known, and nothing else
+export JSW_MERGE_MAX_S=1
+stub emit '{"type": "landing.queued", "subject_type": "Landing", "subject_id": 50, "payload": {"key": "JSW-3"}}' >/dev/null
+stub config '{"merge_slow": "silent"}'
+JSW_TOKEN=tok-1 J merge JSW-3 >"$OUT" 2>"$ERR"; rc "merge, no answer in time and no landing since the question -> 10" 10 $?
+has "it says asked, not confirmed yet, and where to look" "asked, not confirmed yet: the app may still queue it. Look at issue JSW-3" "$(cat "$ERR")"
+has "…with the command that shows it" "jsw wait --landing JSW-3" "$(cat "$ERR")"
+eq "…never that no app answers, never queued, nothing on stdout" "0:0:" "$(grep -c 'no app answers' "$ERR"):$(grep -c 'queued' "$ERR"):$(cat "$OUT")"
+stub config '{"merge_slow": "queued"}'
+JSW_TOKEN=tok-1 J merge JSW-3 >"$OUT" 2>"$ERR"; rc "merge, no answer in time, its landing queued meanwhile -> 0" 0 $?
+eq "it prints that landing, not the one from before the question" 51 "$(jq -r .id "$OUT")"
+JSW_TOKEN=tok-1 J merge JSW-4 >"$OUT" 2>"$ERR"; rc "…a landing of another key queued before it isn't taken for it -> 0 with its own" 0 $?
+stub config '{"merge_slow": "dropped"}'
+JSW_TOKEN=tok-1 J merge JSW-3 >"$OUT" 2>"$ERR"; rc "merge, the connection broken off -> 10" 10 $?
+unset JSW_MERGE_MAX_S
+JSW_TOKEN=tok-1 JSW_URL=http://127.0.0.1:1 J merge JSW-3 >"$OUT" 2>"$ERR"; rc "merge, no app there -> 6" 6 $?
+has "…which alone says that no app answers" "no app answers at http://127.0.0.1:1" "$(cat "$ERR")"
 stub config '{"merge": false}'
 
 # 10b. a story (JSW-73) ---------------------------------------------------------

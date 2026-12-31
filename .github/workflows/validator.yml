@@ -119,7 +119,7 @@ jobs:
     # failures (8, 10, 11, 12) 2 min 2 s, qa (13) 4 min 55 s, user (14) 2 min 27 s. In CI on PR #352 (d87dd15): decide
     # 58 s, contracts 2 min 47 s, lander 3 min 20 s, refresh 2 min 57 s, failures 1 min 51 s, qa 4 min 9 s, user 2 min
     # 55 s; the contracts job after them 2 min 34 s: the longest about a fifth of the limit. checks (15 to 15d, JSW-178)
-    # took 4 min whole, locally.
+    # took 4 min whole, locally; late (16 to 16d, JSW-179) 3 min 30 s.
     # Each writes the contract cases it checked to its log (CONTRACT_LOG), uploaded for the contracts job's coverage.
     name: Story machine (${{ matrix.part }})
     runs-on: ubuntu-latest
@@ -136,6 +136,7 @@ jobs:
           - {part: qa}
           - {part: user}
           - {part: checks}
+          - {part: late}
     steps:
       - uses: actions/checkout@v6
       - name: check-machine.sh, part ${{ matrix.part }}

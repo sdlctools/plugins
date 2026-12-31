@@ -74,7 +74,7 @@ entry=7 user
 key=XX-5
 merged=. acme/parent#31 89abcdef0123
 landed=-
-after=advance XX-5 answered exit 4 (fetch failed: fatal: injected: read again (an unknown read changes nothing)): repos.sh advance XX-5
+after=advance XX-5 answered exit 4 (fetch failed: fatal: injected (acme/parent): read again (an unknown read changes nothing)): repos.sh advance XX-5
 state=merged
 exit=0
 
@@ -82,7 +82,7 @@ exit=0
 entry=13 policy
 key=XX-5
 merged=app acme/app#11 0123456789ab
-error=fetch failed: fatal: injected: acme/app#11 merged, the rest of the set isn't known: run it again
+error=fetch failed: fatal: injected (acme/parent): acme/app#11 merged, the rest of the set isn't known: run it again
 exit=4
 
 === merge-unanswered

@@ -44,7 +44,8 @@
 # Exit codes: 0 ok · 1 unexpected (the app's 5xx, a bad answer) · 2 usage · 3 auth (401:
 #   a token unknown, revoked or expired) · 4 not found · 5 refused, with its reason (400,
 #   403, 409, 429; a permission card; a choice to make) · 6 the app unreachable · 7 a version
-#   mismatch · 8 the user denied the sign-in · 9 the sign-in request ended unanswered. A wait that times out is exit 0 with "woke": "timeout"; `wait --mine` with no run of its own, exit 0
+#   mismatch · 8 the user denied the sign-in · 9 the sign-in request ended unanswered · 10 the
+#   app was asked and didn't answer in time (or broke off): it may have done it, or still do. A wait that times out is exit 0 with "woke": "timeout"; `wait --mine` with no run of its own, exit 0
 #   with "woke": "idle"; a wait that fails once its cursor is taken prints "woke": "error" with that `after`, and
 #   exits with the failure's code.
 #
@@ -59,6 +60,7 @@ set -u
 
 EX_OK=0; EX_ERR=1; EX_USAGE=2; EX_AUTH=3; EX_NOTFOUND=4; EX_REFUSED=5; EX_UNREACHABLE=6; EX_VERSION=7
 EX_DENIED=8; EX_ENDED=9   # a sign-in request's (login --wait)
+EX_LATE=10   # the app was asked and gave no answer in time: whether it did it isn't known (JSW-179)
 JSW_API=1     # the app's API_VERSION this command speaks (core/version.py)
 JSW_EVENTS=1  # the outbox contract's EVENTS_VERSION it parses (docs/events.md)
 WAIT_TYPES='run.*,setup_run.*,ask.*'
@@ -477,16 +479,23 @@ HTTP_CODE=""
 _request() {
   local method=$1 path=$2 body=${3-} max=${4:-60} rc
   local -a c=(curl -sS --max-time "$max" -H "Accept: application/json" -H @"$HDR_FILE"
-              -D "$RHDR_FILE" -X "$method" -o "$RESP_FILE" -w '%{http_code}')
+              -D "$RHDR_FILE" -X "$method" -o "$RESP_FILE" -w '%{http_code} %{time_connect}')
   if [ -n "$body" ]; then
     printf '%s' "$body" > "$BODY_FILE"
     c+=(-H "Content-Type: application/json" --data-binary @"$BODY_FILE")
   fi
   HTTP_CODE=$("${c[@]}" "$URL$path" 2>/dev/null); rc=$?
+  # a time limit with no connection made is nobody there; with one, an app that has the question (JSW-179)
+  case "$rc:${HTTP_CODE#* }" in 28:*[1-9]*) rc=late ;; esac
+  HTTP_CODE=${HTTP_CODE%% *}
   case "$rc" in
     0) : ;;
-    6|7|28|52|56) printf 'jsw: no app answers at %s (curl exit %s): start it (./stack start), or set JSW_URL\n' "$URL" "$rc" >&2
-                  return "$EX_UNREACHABLE" ;;
+    6|7|28) printf 'jsw: no app answers at %s (curl exit %s): start it (./stack start), or set JSW_URL\n' "$URL" "$rc" >&2
+            return "$EX_UNREACHABLE" ;;
+    late)   [ -n "${_QUIET:-}" ] || printf "jsw: the app at %s didn't answer in time (%s s), on %s %s\n" "$URL" "$max" "$method" "$path" >&2
+            return "$EX_LATE" ;;
+    52|56)  [ -n "${_QUIET:-}" ] || printf 'jsw: the app at %s broke off without an answer (curl exit %s), on %s %s\n' "$URL" "$rc" "$method" "$path" >&2
+            return "$EX_LATE" ;;
     *) printf 'jsw: transport error (curl exit %s) on %s %s\n' "$rc" "$method" "$path" >&2; return "$EX_ERR" ;;
   esac
   case "$HTTP_CODE" in
@@ -2004,10 +2013,26 @@ cmd_job_wait() {
 
 # ─── merge (JSW-44) ─────────────────────────────────────────────────────────
 
+# The app checks all of it before it queues the landing (GitHub's answers included), and goes on when the caller has left:
+# a call it doesn't answer in time may be queued a minute later (JSW-179). So the verb says only what it knows: the landing
+# the app queued, one queued since the question (its landing.queued event, read once, after an event cursor taken before
+# it), or that it isn't confirmed, exit 10.
 cmd_merge() {
   [ $# -eq 1 ] || usage
-  local rc
-  _QUIET=1 _request POST "/api/v1/issues/$(_enc "$1")/merge/" '{}'; rc=$?
+  local rc cursor id asked
+  cursor=$(_QUIET=1 _newest_id "types=landing.queued" 2>/dev/null) || cursor=""
+  asked=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  _QUIET=1 _request POST "/api/v1/issues/$(_enc "$1")/merge/" '{}' "${JSW_MERGE_MAX_S:-60}"; rc=$?
+  if [ "$rc" = "$EX_LATE" ]; then
+    if [ -n "$cursor" ] && _QUIET=1 _request GET "/api/v1/events/?types=landing.queued&after=$cursor&limit=200" 2>/dev/null; then
+      id=$(jq -r --arg k "$1" '[.results[] | select(.payload.key == $k) | .subject_id] | last // empty' "$RESP_FILE" 2>/dev/null)
+      if [ -n "$id" ] && _QUIET=1 _request GET "/api/v1/landings/$id/" 2>/dev/null; then
+        printf 'jsw: the app answered late: landing %s of %s is %s\n' "$id" "$1" "$(jq -r .status "$RESP_FILE")" >&2
+        _out; return
+      fi
+    fi
+    die "$EX_LATE" "asked, not confirmed yet: the app may still queue it. Look at issue $1 before you ask again: jsw wait --landing $1 (a landing created before $asked isn't this one)"
+  fi
   # No such route (the app's 404 page, not a JSON refusal): merge by policy isn't in this app yet.
   if [ "$rc" = "$EX_NOTFOUND" ] && ! jq -e 'type == "object" and has("error")' "$RESP_FILE" >/dev/null 2>&1; then
     die "$EX_REFUSED" "this app has no merge by policy yet (POST issues/<KEY>/merge/, JSW-44): merging $1 is the user's until it lands"

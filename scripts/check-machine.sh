@@ -2875,7 +2875,7 @@ push_change parent "$B70" work.txt w >/dev/null; ctl pr acme/parent 71 "$B70" de
 ctl status "$(tip parent "$B70")" jsw/review success "v1 approved · reviewer · run app:601"
 push_change parent development dev.txt moved >/dev/null
 cp "$BIN/gh" "$LAB/gh.orig"
-printf '#!/bin/sh\ncase " $* " in *" -X POST "*"/statuses/"*) echo "gh: HTTP 503" >&2; exit 1 ;; esac\nexec python3 %s gh "$@"\n' "$FAKES" > "$BIN/gh"
+printf '#!/bin/sh\ncase " $* " in *" -X POST "*"/statuses/"*) echo "gh: Forbidden (HTTP 403)" >&2; exit 1 ;; esac\nexec python3 %s gh "$@"\n' "$FAKES" > "$BIN/gh"
 out=$(rf XX-70)
 cp "$LAB/gh.orig" "$BIN/gh"
 is "4b. the kept verdict refused by GitHub: refresh pushed, says so, exit 1" \

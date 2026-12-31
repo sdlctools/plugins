@@ -377,6 +377,8 @@ landing_reads() {
   grep -qF "'.landings[0].id // empty'" "$f" && echo 'reads .landings[0].id'
   grep -qF '_request POST "/api/v1/issues/$(_enc "$1")/merge/"' "$f" && echo 'POST /api/v1/issues/<KEY>/merge/'
   grep -qF "its id is wait --landing's" "$f" && echo 'reads .id'
+  grep -qF 'events/?types=landing.queued&after=$cursor' "$f" && grep -qF 'select(.payload.key == $k) | .subject_id' "$f" \
+    && echo 'event landing.queued .subject_id .payload.key'
 }
 contract_run jsw-api landing landing_reads
 # JSW-92: what entry check calls and sends (jsw.sh), and what repos.sh's guard reads of the answer (user_entry).
