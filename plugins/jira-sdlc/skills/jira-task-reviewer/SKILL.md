@@ -387,9 +387,12 @@ naming this run):
 bash "${CLAUDE_PLUGIN_ROOT}/skills/_shared/scripts/posix/repos.sh" record review <approved|changes-requested> --role reviewer   # POSIX only (the story machine)
 ```
 
-`recorded=` per head and `record=` → done; `error=` → relay it and stop (it
-refuses a head this worktree hasn't checked out: code pushed since your review
-is code you never read); exit 4 → read again in a few seconds. Then read where
+`recorded=` per head and `record=` → done. `missing=` or `unknown=` (a head
+GitHub refused, or didn't answer about; every other head was still tried) →
+running the same command again is safe and is the way on. Any other `error=` →
+relay it and stop (it refuses a head this worktree hasn't checked out: code
+pushed since your review is code you never read); exit 4 → run it again in a few
+seconds. Then read where
 the issue stands, and end the run there:
 
 ```bash

@@ -110,6 +110,7 @@ qa: 13
 user: 14
 checks: 15 15b 15c 15d
 late: 16 16b 16c 16d
+late-each: 16e
 PARTS
 PART_NAMES=$(printf '%s\n' "$MACHINE_PARTS" | sed 's/: .*//' | paste -sd' ' -)
 PART_SECTIONS=$(printf '%s\n' "$MACHINE_PARTS" | sed 's/^[^:]*: //' | paste -sd' ' -)
@@ -314,15 +315,16 @@ fi   # sections 1 and 2
 # --- the fakes and the worlds ------------------------------------------------------------------------------------
 BIN="$LAB/bin"; mkdir -p "$BIN"
 # late.sh, read by both stand-ins, gh and git: a call whose answer doesn't come (JSW-179). $FAKE_STATE/late holds lines
-# `<how>|<times>|<glob over "gh <args> " or "git <args> ">`, the first that matches answering that many calls: done (it is
+# `<how>|<times>|<glob over "gh <args> " or "git <args> ">` (`net`: any call that goes to GitHub), the first that matches answering that many calls: done (it is
 # done, and unanswered: exit 124 with no word, as `timeout` ends a call at its limit), lost (not done, unanswered), later
 # (unanswered, and done only once the harness says late_now), 502 and done502 (a gateway's error: not done, or done all the
 # same), refused (GitHub's own no: not done), blank (exit 0, and nothing answered), pass (as ever: what a later line waits for). No real waiting anywhere. Each is noted in late.log.
 cat > "$BIN/late.sh" <<'LATE'
-if [ -s "${FAKE_STATE:-/nonexistent}/late" ] && [ "${1:-}" != --git-dir ]; then   # not the fakes' own git
-  hit=""; : > "$FAKE_STATE/late.new"
+if [ -s "${FAKE_STATE:-/nonexistent}/late" ] && [ "${1:-}" != --git-dir ] && [ -z "${FAKE_OWN:-}" ]; then   # not the fakes' own git
+  hit=""; : > "$FAKE_STATE/late.new"; net="no call to GitHub"
+  case "$WHO $* " in "gh "*|*" fetch "*|*" push "*|*" ls-remote "*) net=net ;; esac
   while IFS='|' read -r how times glob; do
-    if [ -z "$hit" ]; then case "$WHO $* " in $glob) hit=$how; times=$((times - 1)) ;; esac; fi
+    if [ -z "$hit" ]; then case "$WHO $* " in $glob) hit=$how ;; esac; [ "$glob" != "$net" ] || hit=$how; [ -z "$hit" ] || times=$((times - 1)); fi
     [ "$times" -le 0 ] || printf '%s|%s|%s\n' "$how" "$times" "$glob" >> "$FAKE_STATE/late.new"
   done < "$FAKE_STATE/late"
   mv "$FAKE_STATE/late.new" "$FAKE_STATE/late"
@@ -4034,6 +4036,34 @@ is "16d. no answer about the lock: unknown, nothing posted" "$(field "$OUT" exit
 lt_rec o10; late lost 9 "gh api -X POST repos/*/statuses/* *"; lt_put 1217 changes-requested
 is "16d. none written: both are named, never recorded" "$(lt_keys); $(printf '%s\n' "$OUT" | grep -c '^record=')" "missing=parent#51 missing=app#52 exit=4; 0"
 fi   # section 16d
+
+if section 16e; then
+echo "16e. late answers: each call of a landing to GitHub unanswered in turn, done or not"
+# The landing as the app makes it (its name, a new entry per call, again after exit 4), a member and the workspace's PR:
+# whatever call gets no answer, no call refuses, each PR is merged once, and the lander makes one commit. Four shards side
+# by side, a world each.
+le_go() { CK_HOLDER="landing 163 (pc)" ck_go; }
+for s in 0 1 2 3; do lt_world "p$s" app; cp -a "$W" "$W.base"; done
+late pass 999 net; le_go; N=$(late_hits)
+is "16e. the healthy landing" "$(lt_said); $([ "$N" -gt 20 ] && echo counted)" "0|merged||acme/app#11 acme/parent#4; counted"
+le_shard() {   # le_shard <0-3> — every fourth call, done and not done: a line per landing that didn't end as the healthy one
+  local how k i ends hit got
+  use "p$1"
+  for how in done lost; do for k in $(seq 1 "$N"); do
+    [ $((k % 4)) -eq "$1" ] || continue
+    rm -rf "$W"; cp -a "$W.base" "$W"; [ "$k" -eq 1 ] || late pass $((k - 1)) net; late "$how" 1 net
+    ends=""; for i in 1 2 3 4; do le_go; ends="$ends$(field "$OUT" exit)"; [ "$(field "$OUT" exit)" = 4 ] || break; done
+    hit=$(grep "^$how " "$FAKE_STATE/late.log" | cut -c1-150); echo tried >> "$LAB/le-tried"
+    got="$(ck_merges); $(git --git-dir "$R/parent.git" log --format=%s "$B5" | grep -c '^XX-5: land')"
+    case "$ends:$(field "$OUT" state):$got:${hit:+reached}" in
+      0:merged:"acme/app#11 acme/parent#4; 1:reached"|40:merged:"acme/app#11 acme/parent#4; 1:reached") ;;
+      *) echo "$k $how: exits $ends, merged $got: ${hit:-never reached}" ;;
+    esac
+  done; done; }
+for s in 0 1 2 3; do le_shard "$s" > "$LAB/le-bad$s" 2>&1 & done; wait
+is "16e. one call unanswered in each landing ($N calls, done and not done): all land within two calls, each PR merged once" \
+  "$(cat "$LAB"/le-bad?)$(grep -c . "$LAB/le-tried")" "$((N * 2))"
+fi   # section 16e
 
 sections_check
 echo

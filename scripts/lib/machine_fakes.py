@@ -562,6 +562,7 @@ def merge_in_bare(bare, head, base, message):
     """A real merge of <head> into <base> in the bare repo, through a scratch clone: the merge commit's sha."""
     # GitHub's own git: never one of the machine's calls a sweep fails (FAKE_GIT_NTH, FAKE_GIT_FAIL), nor counted as one
     env = {k: v for k, v in os.environ.items() if k not in ("FAKE_GIT_NTH", "FAKE_GIT_FAIL")}
+    env["FAKE_OWN"] = "1"  # nor one that answers late (JSW-179)
     with tempfile.TemporaryDirectory() as d:
         run = lambda *a: subprocess.run(a, cwd=d, env=env, capture_output=True, text=True, check=True)
         run("git", "clone", "-q", "-b", base, bare, ".")

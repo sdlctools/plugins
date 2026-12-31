@@ -842,7 +842,14 @@ sequenceDiagram
 ```
 
 - **The lock** is a ref on origin (`refs/jsw/lock/<STORY>`, and a project-wide one for landings), created atomically;
-  it works across stations. A stale lock expires after a stated time and is reported.
+  it works across stations. A stale lock expires after a stated time and is reported. It is refused only when somebody
+  else holds it: one GitHub didn't answer about is unknown (exit 4), and one's own is one's own, a push whose answer was
+  lost and whose commit is on origin, or a lock an earlier call of the same landing of the app's left (JSW-179).
+- **No answer from GitHub is never a no** (JSW-179). Every fetch, push and `gh` call goes through `github`
+  (`machine/fetch.sh`), which holds the one time limit and says "no answer from GitHub in 30 s (`<owner>/<repo>`)" when it
+  ends one. What the call was to write may be there all the same, or come later: a merge, a lock, the lander's push and a
+  recorded verdict are read back, and what still isn't known is exit 4, never exit 1. The next call reads everything anew
+  and pins each merge to the head it read, so asking again never merges twice, nor what moved in between.
 - **A worktree lease**: a run writes one at start and clears it at end; the app and `advance` honour it; a lost run's
   lease is cleared by the app's liveness sweep or by age.
 - **Every Jira create carries a key** (the plan's hash and ordinal; the QA round; a refresh feature's story and

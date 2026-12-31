@@ -42,7 +42,9 @@
 #   release-hold <STORY> --reason <text>    a stopped or abandoned story's landing hold (repos.sh release-hold):
 #                           story=, released=, comment=, or hold=none.
 # Exit 0: done. Exit 1: refused, error=<reason>, nothing more changed (not approved, not covered, blocked, inside an app
-# run, the lock or a hold held; what merged before is listed). Exit 4: unknown (a read wasn't complete: nothing done).
+# run, the lock or a hold held; what merged before is listed). Exit 4: unknown (a read wasn't complete, or GitHub didn't
+# answer a merge, a lock or a push in time: merge names what it asked for and can't tell of, `unanswered=`,
+# contracts/repos-merge.txt; run it again: it reads everything anew, and merges nothing twice).
 # Exit 2: usage, on stderr.
 
 === merge

@@ -137,6 +137,7 @@ jobs:
           - {part: user}
           - {part: checks}
           - {part: late}
+          - {part: late-each}
     steps:
       - uses: actions/checkout@v6
       - name: check-machine.sh, part ${{ matrix.part }}
